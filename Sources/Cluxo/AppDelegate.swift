@@ -84,6 +84,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Update check
     private var updateChecker: UpdateChecker?
     private var updateCancellable: AnyCancellable?
+    /// 라디얼 메뉴가 닫히면 idle 타이머를 재개하는 구독 (메뉴 중엔 idle을 억제하므로 재개 계기가 필요).
+    private var radialCancellable: AnyCancellable?
     private var preferencesController: PreferencesWindowController?
     private var overlays: [OverlayWindowController] = []
 
@@ -154,6 +156,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.refreshUpdateUI() }
         updateChecker = checker
         checker.start()
+
+        // 라디얼 메뉴가 닫히면 idle 타이머를 재개한다.
+        // 메뉴가 떠 있는 동안 scheduleIdleAndGlow가 idle을 억제하는데(링을 설정 그대로 보여주려고),
+        // 닫힌 뒤 사용자가 마우스를 안 움직이면 스케줄을 다시 걸 계기가 없어 링이 영영 안 꺼진다.
+        // ESC로 닫고 손을 떼는 경우가 정확히 그렇다.
+        radialCancellable = runtime.$isRadialMenuActive
+            .removeDuplicates()
+            .filter { !$0 }                       // 닫힐 때만
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scheduleIdleAndGlow() }
 
         // UI 안정화 후 권한 4개 체크 — 일부라도 missing 시 alert.
         // brew upgrade 같은 cdhash 변경으로 권한이 reset된 경우 사용자에게 즉시 안내.
@@ -758,6 +770,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         idleHideWorkItem?.cancel()
         glowEnhanceWorkItem?.cancel()
         idlePulseWorkItem?.cancel()
+
+        // 라디얼 메뉴가 떠 있는 동안엔 idle 동작을 **전부 억제**한다.
+        //
+        // 라디얼은 링 설정(크기·색·투명도·모양)을 바꾸는 UI다. 항목을 읽거나 고르려면 당연히
+        // 커서를 멈추게 되는데, 그때 idle이 발동하면 링이 페이드 아웃되고(isCursorVisible=false)
+        // 글로우가 세지고(1.7) 펄스까지 튄다 — **설정 변경 결과를 보려는 바로 그 순간에 링이 변한다.**
+        // 라디얼 중엔 링을 설정 그대로 보여줘야 변경 효과를 즉시 확인할 수 있다.
+        //
+        // (닫는 중 dismissing 상태도 isRadialMenuActive=false라, 메뉴가 사라지는 즉시 idle 타이머가
+        //  정상 재개된다 — 별도 복구 처리가 필요 없다.)
+        if runtime.isRadialMenuActive {
+            if !runtime.isCursorVisible { runtime.isCursorVisible = true }
+            return
+        }
 
         let hide = DispatchWorkItem { [weak self] in
             guard let self else { return }

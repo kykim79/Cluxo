@@ -13,6 +13,20 @@ struct OverlayContentView: View {
     private var speed: Double { settings.animationSpeed.multiplier }
     private var effectiveColor: Color { settings.effectiveRingColor }
 
+    /// 라디얼이 떠 있는 동안 메뉴 **위로** 올릴 레이어의 zIndex.
+    ///
+    /// 라디얼은 커서 효과의 설정을 바꾸는 UI인데, ZStack 순서상 메뉴가 그 효과들보다 뒤에 그려져
+    /// 덮어버린다. wedge 배경이 검정 0.85라 밑에 깔린 효과는 15%만 통과해 사실상 안 보이고,
+    /// **값을 바꿔도 변화를 확인할 수 없다.** 위로 올리면 라이브 프리뷰가 된다.
+    ///
+    /// **원칙: 라디얼이 바꾸는 효과 중, 메뉴를 가리지 않는 것만 올린다.**
+    ///
+    ///   올림   링(외곽선) · 좌표 라벨(작은 텍스트) · 트레일/코멧(가는 선)
+    ///   안 올림 돋보기 — 200~320pt 불투명 패널이라 올리면 조작 중인 메뉴를 통째로 가린다
+    ///          스포트라이트 — 전체 화면 dim이라 메뉴 바깥에서 이미 보인다
+    ///          각도 라벨 — 드래그 중에만 뜨는데 라디얼 중엔 드래그가 안 된다
+    private var radialPreviewZ: Double { runtime.isRadialMenuVisible ? 1 : 0 }
+
     var body: some View {
         ZStack {
             // 스포트라이트 — Mousepose 스타일. 항상 마운트하고 isActive로 dim 밝기·반경을 함께 보간:
@@ -27,10 +41,12 @@ struct OverlayContentView: View {
             case .cursor where !effects.trailPoints.isEmpty:
                 TrailCanvas(points: effects.trailPoints, screenFrame: screenFrame,
                             color: effectiveColor, stroke: .cursor)
+                    .zIndex(radialPreviewZ)   // 라디얼 중 트레일 라이브 프리뷰
             case .comet where !effects.dragTrailPoints.isEmpty:
                 // #18 — 드래그 중에만 그리는 streak
                 TrailCanvas(points: effects.dragTrailPoints, screenFrame: screenFrame,
                             color: effectiveColor, stroke: .comet)
+                    .zIndex(radialPreviewZ)
             default:
                 EmptyView()
             }
@@ -57,6 +73,7 @@ struct OverlayContentView: View {
                 .opacity(runtime.isCursorVisible ? 1 : 0)
                 .animation(runtime.isCursorVisible ? Tokens.Motion.easeMicro : Tokens.Motion.easeLong,
                            value: runtime.isCursorVisible)
+                .zIndex(radialPreviewZ)   // 라디얼 중 링 설정 라이브 프리뷰 (크기·색·모양·투명도·두께)
             }
 
             // 정지 펄스 — 1.5초 정지 시 1회 ring shape 확장 fade
@@ -83,6 +100,7 @@ struct OverlayContentView: View {
             if runtime.isInspectorActive && cursorOnScreen {
                 let quartzY = (NSScreen.main?.frame.height ?? 0) - runtime.cursorPosition.y
                 InspectorView(position: localPos, quartzGlobal: CGPoint(x: runtime.cursorPosition.x, y: quartzY))
+                    .zIndex(radialPreviewZ)   // 라디얼 중 좌표 라이브 프리뷰 (📐 sector에서 토글)
             }
 
             // 클릭 파동

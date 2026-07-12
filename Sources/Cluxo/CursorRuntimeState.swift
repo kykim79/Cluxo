@@ -124,6 +124,22 @@ final class CursorRuntimeState: ObservableObject {
         }
     }
 
+    // MARK: - Radial Menu
+
+    /// 라디얼 메뉴를 열 때 링을 **설정 그대로의 모습**으로 되돌린다.
+    ///
+    /// 라디얼은 링 설정(크기·색·투명도·모양)을 바꾸는 UI다. 그런데 메뉴를 열기 직전에 커서가
+    /// 멈춰 있었다면 idle이 이미 발동해 링이 페이드 아웃되고(`isCursorVisible=false`) 글로우가
+    /// 세져(1.7) 있을 수 있다. 그 상태로 메뉴를 열면 **설정을 바꿔도 링이 흐리거나 과장돼 보여**
+    /// 변경 효과를 확인할 수 없다.
+    ///
+    /// 메뉴가 떠 있는 동안 idle이 다시 발동하지 않게 막는 건 `AppDelegate.scheduleIdleAndGlow`가
+    /// 맡는다. 이 함수는 **열리는 순간의 잔여 idle 상태를 청소**하는 역할이다.
+    func restoreRingForRadialMenu() {
+        if !isCursorVisible { isCursorVisible = true }
+        if glowMultiplier != 1.0 { glowMultiplier = 1.0 }
+    }
+
     // MARK: - Click Pulse
 
     func triggerClickPulse(isDouble: Bool = false) {

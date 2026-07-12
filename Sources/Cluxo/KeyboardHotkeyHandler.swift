@@ -235,6 +235,9 @@ final class KeyboardHotkeyHandler {
             center = raw
         }
         runtime.isRadialMenuActive = true
+        // 링 설정을 바꾸는 UI다 — 열기 직전 idle이 발동해 링이 페이드/글로우 과장된 상태였다면
+        // 설정 그대로의 모습으로 되돌린다. 안 그러면 값을 바꿔도 변화를 못 본다.
+        runtime.restoreRingForRadialMenu()
         runtime.radialMenuDismissing = false   // 닫는 중이었다면 취소(재열기)
         runtime.radialMenuCenter = center
         runtime.radialMenuSelectedSector = nil
