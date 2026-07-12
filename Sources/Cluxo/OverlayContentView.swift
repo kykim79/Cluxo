@@ -654,6 +654,12 @@ struct CursorRingView: View {
 
     private var innerSize: CGFloat { appearance.size * 0.76 }
 
+    /// 링에 적용할 최종 3D 기울기 — 설정(원근 왜곡)과 클릭 순간 틸트의 합.
+    /// 순수 함수로 분리해 unit test한다 (body는 이 함수를 호출만 한다).
+    static func totalTilt(isPerspectiveWarping: Bool, clickTilt: Double) -> Double {
+        (isPerspectiveWarping ? Tokens.Tilt.warp : 0) + clickTilt
+    }
+
     @ViewBuilder
     private func ringShape(diameter: CGFloat, style: StrokeStyle, ringOpacity: Double) -> some View {
         switch appearance.shape {
@@ -690,8 +696,10 @@ struct CursorRingView: View {
 
         let g = CGFloat(glowM)
         let glowBase = appearance.borderWeight.lineWidth * 0.8 + 4
-        let staticTilt: Double = appearance.isPerspectiveWarping ? 32 : 0
-        let totalTilt = staticTilt + motion.clickTilt
+        let totalTilt = Self.totalTilt(
+            isPerspectiveWarping: appearance.isPerspectiveWarping,
+            clickTilt: motion.clickTilt
+        )
         let glowEnabled = appearance.isGlowEnabled
         ZStack {
             // 도넛 채우기 (inner~outer 사이 반투명 fill)
@@ -714,11 +722,9 @@ struct CursorRingView: View {
         .rotationEffect(motion.isDragging ? Angle(radians: motion.dragAngle) : .zero)
         .scaleEffect(motion.clickScale)
         .scaleEffect(motion.isDragging ? 1.0 : breathingScale)
-        .rotation3DEffect(
-            .degrees(totalTilt),
-            axis: (x: 1, y: 0, z: 0),
-            perspective: totalTilt > 0 ? 0.3 : 1.0
-        )
+        // 틸트(원근 왜곡/클릭)가 실제로 있을 때만 rotation3DEffect 적용 — 고스트 잔상 완화책.
+        // 배경·가설·미해결 사항은 RingTilt 정의부와 DESIGN.md "Tilt" 참고.
+        .modifier(RingTilt(degrees: totalTilt))
         .animation(.spring(response: 0.28, dampingFraction: 0.65), value: motion.isDragging)
         .animation(.spring(response: 0.2, dampingFraction: 0.7), value: motion.dragAngle)
         .animation(.easeInOut(duration: 0.2), value: motion.dragVelocity)  // #14 speed glow 반응성
@@ -732,6 +738,61 @@ struct CursorRingView: View {
             withAnimation(.easeInOut(duration: 1.9).repeatForever(autoreverses: true)) {
                 breathingScale = 1.08
             }
+        }
+    }
+}
+
+/// 링 3D 틸트 — 기울기가 (사실상) 0이면 rotation3DEffect를 아예 적용하지 않는다.
+///
+/// **왜**: 커서 링 고스트 잔상 버그(외곽 고속 이동 시 프레임버퍼에 남는 흐릿한 노란 잔상)의
+/// 완화책. 가설은 "0도에도 perspective를 주면 CALayer가 3D(non-affine) 레이어로 승격돼
+/// 컴포지터의 dirty-rect 처리가 stale 픽셀을 남긴다" — **확정된 원인이 아니라 가설이다.**
+/// 대안 용의자(shadow 3중, breathingScale repeatForever, compositing 경계 부재)와 미해결
+/// 사항(원근 왜곡 ON이면 32°가 상시라 여전히 노출)은 DESIGN.md "Tilt" 참고.
+///
+/// 두 가지 함정이 있고, **둘 다 방어해야 한다**:
+///
+/// 1. **`Animatable` 준수 필수.** if 분기는 뷰 아이덴티티를 바꿔서 SwiftUI가 보간을 포기한다.
+///    Animatable이라야 애니메이션 중 매 프레임 보간된 degrees로 body가 재평가된다:
+///
+///      클릭 (원근 왜곡 OFF, 0° → 18°):
+///        프레임:  0 ──── 0.4 ── 3.1 ── 9.7 ── 16.2 ── 18 ──(유지)── 4.3 ── 0.2 ── 0
+///        분기:   else    if     if     if     if     if           if     if    else
+///                (평면)  └───────── 3D 레이어 유지, 스프링 보간 ─────────┘   (평면)
+///
+///    Animatable 없이는 0→18이 단일 스텝이 되어 툭 튀는 컷이 된다 (실측 확인).
+///
+/// 2. **`!= 0` 정확 비교 금지.** 스프링이 정확히 0.0에 안착한다는 보장이 없다. 1e-9 같은
+///    잔여값에 눌러앉으면 3D 레이어가 **영구히** 승격된 채 남아 잔상이 되살아난다 —
+///    "새로 켜면 멀쩡하다가 어느 순간부터 잔상"이라는 누적성의 유력한 용의자다.
+///    → `isTiltActive`가 epsilon으로 잘라낸다.
+struct RingTilt: ViewModifier, Animatable {
+    var degrees: Double
+
+    var animatableData: Double {
+        get { degrees }
+        set { degrees = newValue }
+    }
+
+    /// 3D 레이어를 적용할지 여부. **false여야 잔상이 안 남는다** — 이 판정을 없애고
+    /// rotation3DEffect를 상시 적용하면 커서 링 고스트 잔상 버그가 재발한다.
+    ///
+    /// `!= 0` 정확 비교를 쓰면 안 된다. 스프링이 정확히 0.0에 안착한다는 보장이 없어서
+    /// 1e-9 같은 잔여값에 눌러앉으면 3D 레이어가 **영구히** 승격된 채로 남는다 —
+    /// "앱을 새로 켜면 멀쩡하다가 어느 순간부터 잔상이 나온다"는 누적성의 유력한 용의자다.
+    static func isTiltActive(_ degrees: Double) -> Bool {
+        abs(degrees) > Tokens.Tilt.activationEpsilon
+    }
+
+    func body(content: Content) -> some View {
+        if Self.isTiltActive(degrees) {
+            content.rotation3DEffect(
+                .degrees(degrees),
+                axis: (x: 1, y: 0, z: 0),
+                perspective: Tokens.Tilt.perspective
+            )
+        } else {
+            content
         }
     }
 }

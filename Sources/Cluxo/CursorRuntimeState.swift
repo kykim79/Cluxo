@@ -128,7 +128,7 @@ final class CursorRuntimeState: ObservableObject {
 
     func triggerClickPulse(isDouble: Bool = false) {
         let scaleTarget: CGFloat = isDouble ? 0.6 : 0.75
-        let tiltTarget: Double = isDouble ? 28 : 18
+        let tiltTarget: Double = isDouble ? Tokens.Tilt.doubleClick : Tokens.Tilt.click
         withAnimation(.spring(response: 0.1, dampingFraction: 0.4)) {
             ringClickScale = scaleTarget
             ringClickTilt = tiltTarget

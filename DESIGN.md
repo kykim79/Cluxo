@@ -296,6 +296,40 @@ stroke 색은 `CursorSettings.effectiveRingColor` (사용자 선택 ringColor) �
 | `ease.medium` | `.easeOut(duration: 0.3)` | anchored line·키스트로크 페이드, dragVelocity 복귀 |
 | `ease.long` | `.easeInOut(duration: 0.35)` | 스포트라이트·돋보기 ON/OFF 토글, 커서 링 idle 페이드 아웃(페이드 인은 `ease.micro`) |
 
+### Tilt (커서 링 3D 기울기)
+링을 x축으로 기울여 "바닥에 누운 원"처럼 보이게 한다. 두 출처가 **합산**된다.
+
+| Token | 값 | 용도 |
+|---|---|---|
+| `tilt.warp` | `32°` | 원근 왜곡 설정 ON일 때 상시 적용 (기본값 OFF) |
+| `tilt.click` | `18°` | 단일 클릭 순간 기울기 (젤리 피드백) |
+| `tilt.doubleClick` | `28°` | 더블클릭 — 더 깊게 눌린 느낌 |
+| `tilt.perspective` | `0.3` | `rotation3DEffect`의 원근 강도 (0 = 직교 투영) |
+
+```
+totalTilt = warp + click
+            ↑      ↑
+        설정 ON:32  클릭 순간: 0 → 18/28 → 0
+        설정 OFF: 0
+```
+
+**Rule — totalTilt가 (사실상) 0이면 `rotation3DEffect`를 적용하지 않는다.** 커서 링 고스트
+잔상 버그(외곽 고속 이동 시 프레임버퍼에 남는 흐릿한 잔상)의 완화책이다.
+
+> **가설이지 확정된 원인이 아니다.** 0도에도 perspective를 주면 CALayer가 3D(non-affine)
+> 레이어로 승격돼 컴포지터의 dirty-rect 처리가 stale 픽셀을 남긴다 — 는 추론이다. 정지
+> `screencapture`(프레임버퍼 직접 읽기)엔 찍히고 ScreenCaptureKit(윈도우 재합성)엔 안 찍힌다는
+> 관찰과, 잔상 거리가 화면 외곽일수록 벌어진다(projective 변환의 특성)는 점이 근거. 대안 용의자:
+> transform 앞의 애니메이션 shadow 3중, `breathingScale` repeatForever, compositing 경계 부재.
+> **미해결**: 원근 왜곡 ON이면 32°가 상시 걸려 3D 레이어가 영구 승격이므로, 가설이 맞다면
+> 그 사용자는 여전히 노출된다.
+
+두 가지 구현 제약이 따라온다:
+- **`Animatable` 준수 필수** — 조건부 적용은 뷰 아이덴티티를 바꿔 SwiftUI가 보간을 포기한다.
+  `Animatable`이라야 애니메이션 중 매 프레임 보간된 각도로 body가 재평가돼 스프링이 유지된다.
+- **`!= 0` 정확 비교 금지** — 스프링이 정확히 0.0에 안착한다는 보장이 없다. 1e-9 잔여값에
+  눌러앉으면 3D 레이어가 영구 승격된다. `abs(degrees) > tilt.activationEpsilon`을 쓴다.
+
 ### Rule
 - **모션은 한 번에 하나만 강조**: 동시에 spring 두 개 이상 동작하면 정리 필요
 - **0.5초 초과 금지** — `ease.long`이 상한선. 더 길면 사용자 의도와 어긋남

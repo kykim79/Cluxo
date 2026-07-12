@@ -50,6 +50,30 @@ enum Tokens {
         static let textMuted   = Color.white.opacity(0.60)
     }
 
+    // MARK: Tilt — 커서 링 3D 기울기 (rotation3DEffect)
+
+    /// 링을 x축으로 기울여 "바닥에 누운 원"처럼 보이게 하는 3D 효과의 각도·원근 스케일.
+    ///
+    ///   totalTilt = warp(설정 ON이면 32°, OFF면 0°) + click(0° → 18°/28° → 0°)
+    ///
+    /// totalTilt가 0이면 rotation3DEffect를 아예 적용하지 않는다 — 0도에 perspective를 주면
+    /// CALayer가 3D(non-affine) 레이어로 승격돼 외곽 이동 시 프레임버퍼에 잔상이 남는다.
+    /// 구현: `RingTilt` (OverlayContentView.swift).
+    enum Tilt {
+        /// 원근 왜곡 설정 ON일 때 링에 상시 적용되는 기울기. 클릭 틸트와 합산된다.
+        static let warp: Double = 32
+        /// 단일 클릭 시 순간 기울기 (젤리 피드백).
+        static let click: Double = 18
+        /// 더블클릭 — 단일보다 깊게 눌린 느낌.
+        static let doubleClick: Double = 28
+        /// rotation3DEffect의 원근 강도. 낮을수록 왜곡이 약하다(0 = 직교 투영).
+        static let perspective: CGFloat = 0.3
+        /// 3D 레이어를 켤 최소 각도. 스프링이 정확히 0.0에 안착한다는 보장이 없어서
+        /// `!= 0` 정확 비교를 쓰면 1e-9 같은 잔여값에 눌러앉아 3D 레이어가 영구 승격될 수 있다.
+        /// 0.01°는 육안으로 식별 불가하므로 모션 손실 없이 잘라낸다.
+        static let activationEpsilon: Double = 0.01
+    }
+
     // MARK: Motion — DESIGN.md 모션 토큰의 Swift Animation 매핑
 
     enum Motion {
