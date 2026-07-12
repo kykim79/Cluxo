@@ -116,6 +116,8 @@ wedge는 **어두운 바탕을 먼저 깔고 그 위에 상태 tint를 얹는다
 | 스포트라이트 | ✗ | 전체 화면 dim — 메뉴 바깥에서 이미 보인다 |
 | 각도 라벨 | ✗ | 드래그 중에만 뜨는데 라디얼 중엔 드래그가 안 된다 |
 
+커서 링이 메뉴 위로 올라오면서, 메뉴 중 커서 위치를 알리던 **14pt 흰 ring은 제거**했다(`stroke.cursor` 토큰 폐기). 그건 메인 링이 메뉴에 가려 안 보이던 시절의 대체 단서였다 — 이제 링이 그 역할을 하고, 둘을 함께 두면 링 안에 작은 원이 겹쳐 산만하다.
+
 **2. idle — 시간이 지나면 링이 변한다.**
 
 항목을 읽거나 고르려면 커서를 멈추게 되는데, 그때 idle이 발동하면 링이 페이드 아웃되고(`isCursorVisible=false`) 글로우가 세지고(1.7) 펄스까지 튄다. **변경 결과를 보려는 바로 그 순간에 링이 변한다.** 두 겹으로 막는다:
@@ -150,7 +152,6 @@ wedge는 **어두운 바탕을 먼저 깔고 그 위에 상태 tint를 얹는다
 | Token | Value | 용도 |
 |---|---|---|
 | `stroke.guide` | `Color.white.opacity(0.30)` | 비활성 wedge/arc 윤곽선 — 존재만 알린다 |
-| `stroke.cursor` | `Color.white.opacity(0.70)` | radial menu 중 커서 위치 ring (14pt) |
 | `radial.accent` | `Color.white` | 활성 sector arc·wedge tint — **ringColor를 따르지 않는다**(위 "Radial Accent") |
 | `radial.labelOnLight` | `Color.black.opacity(0.88)` | 밝은 tint(current/selected) 위 라벨 — 흰 글씨는 여기서 안 보인다 |
 | `stroke.highlight` | `Color.white.opacity(0.85)` | 활성 sub item 텍스트 |

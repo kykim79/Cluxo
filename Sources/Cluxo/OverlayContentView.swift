@@ -218,14 +218,9 @@ struct OverlayContentView: View {
                     showDesc: runtime.radialMenuShowDesc,
                     dismissing: runtime.radialMenuDismissing
                 )
-                // 메뉴 활성 동안 cursor 위치에 작은 흰 ring — 사용자가 자기 cursor 위치 인지 단서
-                if cursorOnScreen {
-                    Circle()
-                        .stroke(Tokens.Stroke.cursor, lineWidth: 1.5)
-                        .frame(width: 14, height: 14)
-                        .position(localPos)
-                        .allowsHitTesting(false)
-                }
+                // (메뉴 중 cursor 위치를 알리던 14pt 흰 ring은 제거했다 — 커서 링이 이제 메뉴 위에
+                //  그려지므로(radialPreviewZ) 위치 단서 역할을 대신한다. 둘을 함께 두면 링 안에
+                //  작은 원이 겹쳐 보여 산만하다.)
             }
 
             // 그리기 (⌃⌥D) — 도형 + 진행 중 stroke. radial menu·spotlight·magnifier 위에 그려짐.

@@ -51,8 +51,6 @@ enum Tokens {
         static let guideStrong = Color.white.opacity(0.30)
         static let guideMedium = Color.white.opacity(0.18)
         static let guideWeak   = Color.white.opacity(0.12)
-        /// radial menu 동안 cursor 위치 표시 ring
-        static let cursor      = Color.white.opacity(0.70)
         /// 텍스트 — 활성/비활성
         static let textActive  = Color.white.opacity(0.95)
         static let textMuted   = Color.white.opacity(0.60)
