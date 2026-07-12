@@ -193,8 +193,38 @@ enum Tokens {
         static let descWidth: CGFloat = 260
         /// 라벨이 폭을 넘을 때 허용하는 최소 축소 배율
         static let labelScale: CGFloat = 0.65
-        /// branch sub 배경 — accent를 옅게 깔아 leaf(어두운 단색)와 구분(펼칠 수 있음 암시).
-        static let branchFillOpacity: Double = 0.22
+
+        // MARK: 강조색 — ringColor를 따르지 않는다 (고정 모노크롬)
+
+        /// 라디얼 wedge 강조색. **ringColor와 무관하게 흰색 고정.**
+        ///
+        /// "모든 강조 색은 ringColor follow" 정책은 클릭 ripple·드래그·트레일 같은 **커서 효과**를
+        /// 위한 것이다. 라디얼 메뉴는 UI 크롬이고, 크롬까지 사용자 색으로 물들이면 노랑·흰색·시안을
+        /// 고른 순간 밝은 wedge 위에 흰 라벨이 얹혀 읽을 수 없게 된다. macOS 메뉴도 사용자
+        /// 강조색을 따라 온통 물들지 않는다.
+        static let accent = Color.white
+
+        /// wedge 상태별 강조 tint. **어두운 바탕(`Surface.subtle`/`mainIdle`) 위에 얹는다** —
+        /// 바탕 없이 반투명 tint만 그리면 흰 문서 위에서 옅어져 라벨이 묻힌다.
+        ///
+        ///   idle    : 바탕만 (어두움)            → 흰 라벨
+        ///   branch  : + white 0.18 (어두움 유지) → 흰 라벨
+        ///   current : + white 0.55 (밝아짐)      → **검정 라벨**
+        ///   selected: + white 0.92 (거의 흼)     → **검정 라벨**
+        ///
+        /// 밝아지는 두 상태(current/selected)는 라벨을 뒤집어 대비를 확보한다. 강조색이 고정이라
+        /// 뒤집는 조건도 고정 — `needsDarkText` 같은 런타임 판정이 필요 없다.
+        enum Tint {
+            /// hover/선택 중인 wedge — 가장 밝다.
+            static let selected: Double = 0.92
+            /// 현재 설정값인 wedge (선택 안 했어도 "지금 이거"를 알림).
+            static let current: Double = 0.55
+            /// branch sub — 펼칠 수 있음을 암시. 어두움을 유지해 흰 라벨을 쓴다.
+            static let branch: Double = 0.18
+        }
+
+        /// tint가 밝은 wedge(current/selected)에 얹는 라벨 색. 흰 라벨은 여기서 보이지 않는다.
+        static let labelOnLight = Color.black.opacity(0.88)
     }
 
     // MARK: Radius — corner radius 스케일

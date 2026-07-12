@@ -40,11 +40,16 @@
 | `ring.custom` | 사용자 정의 | `settings.customRingColor` |
 
 **Color Rule — Active vs Passive:**
-- **Active/Intentional 효과** (드래그 glow, 더블 클릭, radial menu accent, idle pulse, magnifier border, trail, anchored line) → **ringColor follow**. 사용자가 색을 정하면 의도적 효과는 모두 그 색.
+- **Active/Intentional 효과** (드래그 glow, 더블 클릭, idle pulse, magnifier border, trail, anchored line) → **ringColor follow**. 사용자가 색을 정하면 의도적 효과는 모두 그 색.
 - **Passive/Frequent 효과** (좌클릭 single ripple) → 흰색(neutral). 가장 빈번한 액션이므로 ringColor와 시각적으로 경쟁하면 안 된다.
 - **Semantic 효과** (우클릭 ripple) → 오렌지 기본. 사용자가 `rightClickUsesRingColor` ON 시 ringColor로 전환.
 
 효과 추가 시 이 분류부터 결정. "이 효과는 사용자 의도의 강조인가, 백그라운드 피드백인가?"
+
+**Rule — 이 정책은 커서 *효과*에만 적용된다. UI *크롬*은 따르지 않는다.**
+크롬까지 사용자 색으로 물들이면 밝은 색(노랑·흰색·시안)을 고른 순간 라벨이 안 보인다. 예외 2곳:
+- **radial menu** → `Tokens.Radial.accent` 흰색 고정 (아래 "Radial Accent")
+- **그리기 모드** → `settings.drawingColor` 독립 (아래 "Drawing → 색"). 링은 발표 내내 시각 앵커로 고정돼야 한다.
 
 ### Surface (오버레이 배경)
 | Token | Value | 용도 | 텍스트 얹힘 |
@@ -68,31 +73,58 @@
 그 아래로 내리려면 blur 백드롭이 필요하다 (미검증 — 투명 오버레이 윈도우에서 SwiftUI Material이
 behind-window blur로 뜨는지 확인해야 한다).
 
+### Radial Accent (라디얼 메뉴 강조색)
+
+**Rule — 라디얼 메뉴는 `ringColor`를 따르지 않는다.** 강조색은 `Tokens.Radial.accent` = **흰색 고정**.
+
+"모든 강조 색은 ringColor follow"(2026-05-30)는 클릭 ripple·드래그·트레일 같은 **커서 효과**를 위한 정책이다. 라디얼 메뉴는 UI **크롬**이고, 크롬까지 사용자 색으로 물들이면 노랑·흰색·시안을 고른 순간 밝은 wedge 위에 흰 라벨이 얹혀 읽을 수 없게 된다. macOS 메뉴도 사용자 강조색을 따라 온통 물들지 않는다.
+
+wedge는 **어두운 바탕을 먼저 깔고 그 위에 상태 tint를 얹는다.** 바탕 없이 반투명 tint만 그리면 흰 문서 위에서 옅어져 라벨이 묻힌다 — 바탕화면과 무관한 대비를 보장하기 위함이다.
+
+| 상태 | tint (흰색 α) | 최종 명도 | 라벨 |
+|---|---|---|---|
+| leaf | `0` | 어두움 | 흰색 |
+| branch | `0.18` | 어두움 유지 | 흰색 |
+| current (현재 설정값) | `0.55` | 밝아짐 | **검정** |
+| selected (hover) | `0.92` | 거의 흼 | **검정** |
+
+```
+       바탕 (Surface.subtle, black 0.85)     ← 바탕화면 차단
+     + 상태 tint (Tokens.Radial.accent × α)  ← 흰색, 고정
+     ─────────────────────────────────────
+       밝아지면 라벨을 검정으로 뒤집는다
+```
+
+강조색이 고정이라 뒤집는 조건도 고정이다 — `needsDarkText` 같은 런타임 판정이 필요 없다. 판정은 순수 함수 `RadialMenuView.subTint` / `labelColor`로 분리해 unit test.
+
 ### Sub Wedge State (radial menu)
 사용자 의도(hover)와 현재 상태(active)를 같은 채널(바탕색 fill)로 표현 — 텍스트 weight/opacity는 위계가 약하고 hover와 분리됨.
 
-| State | Fill | 의미 |
-|---|---|---|
-| `sub.hover` | `accentColor.opacity(0.90)` | 지금 떼면 실행 — 사용자 의도 |
-| `sub.current` | `accentColor.opacity(0.40)` | 현재 설정값 / 활성 토글 |
-| `sub.branch` | `accentColor.opacity(0.22)` (`radial.branchFillOpacity`) | branch(자식 펼침 가능) — leaf와 구분, 바깥 방향 chevron 동반 |
-| `sub.inactive` | `Tokens.Surface.subtle` | leaf 기본(어두운 단색) |
+모든 wedge는 `Tokens.Surface.subtle` 바탕 위에 흰색 tint(`radial.tint.*`)를 얹는다. 위 "Radial Accent" 참고.
 
-**우선순위:** hover(0.90) > current(0.40) > branch tint(0.22) > leaf inactive. branch는 항상 옅은 accent가 깔려 leaf(단색)와 한눈에 구분된다.
+| State | Tint (흰색 α) | 라벨 | 의미 |
+|---|---|---|---|
+| `sub.hover` | `0.92` (`tint.selected`) | **검정** | 지금 떼면 실행 — 사용자 의도 |
+| `sub.current` | `0.55` (`tint.current`) | **검정** | 현재 설정값 / 활성 토글 |
+| `sub.branch` | `0.18` (`tint.branch`) | 흰색 | branch(자식 펼침 가능) — leaf와 구분, 바깥 방향 chevron 동반 |
+| `sub.inactive` | `0` | 흰색 | leaf 기본(바탕만) |
+
+**우선순위:** hover(0.92) > current(0.55) > branch(0.18) > leaf(0). 순수 함수 `RadialMenuView.subTint`가 단일 source.
 
 **계층 시각 구분(sector / branch / leaf):**
 - **sector**(1단계): SF Symbol 아이콘 (라벨은 중심)
-- **branch**(펼쳐짐): accent tint 배경 + 바깥(subSub 방향) chevron
-- **leaf**(값): 어두운 단색, 텍스트만
+- **branch**(펼쳐짐): 옅은 tint 배경 + 바깥(subSub 방향) chevron
+- **leaf**(값): 바탕만, 텍스트만
 
-**Rule:** 텍스트는 일관 `.semibold + 흰색`. 상태는 바탕색만 변경.
+**Rule:** 텍스트는 일관 `.semibold`. 색은 **tint 밝기에 따라 흰색/검정으로 뒤집는다**(`RadialMenuView.labelColor`) — 밝아진 wedge에 흰 글씨를 두면 안 보인다. 상태 구분은 바탕 tint로.
 
 ### Outline / Stroke
 | Token | Value | 용도 |
 |---|---|---|
 | `stroke.guide` | `Color.white.opacity(0.30)` | 비활성 wedge/arc 윤곽선 — 존재만 알린다 |
 | `stroke.cursor` | `Color.white.opacity(0.70)` | radial menu 중 커서 위치 ring (14pt) |
-| `stroke.accent` | `accentColor.opacity(0.95)` | 활성 sector·선택된 sub item — accentColor는 현재 ringColor |
+| `radial.accent` | `Color.white` | 활성 sector arc·wedge tint — **ringColor를 따르지 않는다**(위 "Radial Accent") |
+| `radial.labelOnLight` | `Color.black.opacity(0.88)` | 밝은 tint(current/selected) 위 라벨 — 흰 글씨는 여기서 안 보인다 |
 | `stroke.highlight` | `Color.white.opacity(0.85)` | 활성 sub item 텍스트 |
 | `stroke.muted` | `Color.white.opacity(0.55)` | 비활성 sub item 텍스트 |
 
@@ -431,3 +463,4 @@ radial menu 등 사용자 액션의 알림은 단일 포맷:
 | 2026-07-12 | 트레일 경로를 Catmull-Rom 곡선으로 + `lineCap: .butt` | ~15Hz 샘플링(66ms)에 직선(`addLine`) 연결이라 빠른 손동작이 각진 폴리라인으로 보였다. 샘플링을 올리는 건 CPU만 쓰고 폴리라인은 그대로 — 근본 해법은 점을 **지나는** 곡선(보간 스플라인). 부수 효과로 `.round` 캡을 버릴 수 있게 됐다: Catmull-Rom은 접선 연속(C1)이라 이음새 butt 캡이 정확히 맞닿아 겹치지 않는다 → 캡 겹침으로 알파가 이중 합성돼 샘플마다 찍히던 **밝은 점**이 사라짐. `TrailView`/`CometTailView` 중복은 `TrailCanvas` + `Tokens.TrailStroke`로 통합 |
 | 2026-07-12 | 트레일·코멧 배타 (`TrailMode`) | 둘 다 같은 색 streak라 함께 켜면 드래그 중 겹쳐 서로 뭉갠다. Bool 2개 → `enum TrailMode { none, cursor, comet }`로 **배타를 타입으로 강제**(규칙으로 두면 새 진입로에서 샌다). 라디얼 "트레일"은 3선택 branch로. 레거시 Bool은 `migrateLegacyTrailFlags`가 접어 넣는다(둘 다 켰다면 코멧 우선) — `@Persisted`가 wrapper init에서 즉시 읽으므로 `CursorSettings` 생성 **전**(`main.swift`)에 실행 |
 | 2026-07-12 | 그리기 색을 링 색과 분리 (`drawingColor`) | **2026-05-30 "모든 강조 색은 ringColor follow" 정책의 예외.** 그리기는 annotation 도구라 발표 중 색을 자주 바꾸는데, 그때마다 커서 링까지 바뀌면 링이 시각 앵커 역할을 못 한다. 그리기 모드 중의 모든 색 조작(툴바 dot·`⌃⌥1~7`·`⌃⌥C`)이 `drawingColor`로 간다 — 툴바만 바꾸면 그리는 중 `⌃⌥2`가 펜은 두고 링만 바꿔 앞뒤가 안 맞는다. 라디얼의 "링 색" sector는 라벨이 명시적이라 계속 `ringColor` |
+| 2026-07-13 | 라디얼 메뉴 강조색을 흰색 고정 (ringColor 미추종) | **2026-05-30 "모든 강조 색은 ringColor follow" 정책의 두 번째 예외.** 그 정책은 클릭 ripple·드래그·트레일 같은 **커서 효과**를 위한 것이고, 라디얼 메뉴는 UI **크롬**이다. 크롬까지 물들이면 노랑·흰색·시안을 고른 순간 선택된 wedge(accent 0.9) 위에 흰 라벨(white 0.95)이 얹혀 안 보였다. 함께 고친 구조 결함: wedge가 `.fill()` 하나만 그려서 "현재값"·"branch" 상태는 어두운 바탕 없이 반투명 tint만 바탕화면 위에 얹혔다 — 흰 문서 위에선 옅어져 라벨이 또 묻혔다. 이제 어두운 바탕을 먼저 깔고 tint를 얹으며, 밝아지는 tint(current 0.55 / selected 0.92)엔 라벨을 검정으로 뒤집는다. 강조색이 고정이라 뒤집는 조건도 고정 — `needsDarkText` 런타임 판정 불필요 |

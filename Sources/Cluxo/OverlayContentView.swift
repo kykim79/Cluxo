@@ -198,7 +198,6 @@ struct OverlayContentView: View {
                     subSubActiveStates: subSubActiveStates,
                     showHelp: runtime.radialMenuShowHelp,
                     showDesc: runtime.radialMenuShowDesc,
-                    accentColor: effectiveColor,
                     dismissing: runtime.radialMenuDismissing
                 )
                 // 메뉴 활성 동안 cursor 위치에 작은 흰 ring — 사용자가 자기 cursor 위치 인지 단서
@@ -1093,7 +1092,9 @@ struct DragAngleLabel: View {
 
 /// 메인 8개 sector. 12시=0, 시계방향 45°씩. 카테고리 분리:
 ///   위쪽 4(7·0·1·6) = 모드/표시 토글류, 아래쪽 4(5·4·3·2) = 외형 cycle류.
-/// 강조된 sector는 현재 ring color(accentColor)로 액센트 + 살짝 확대.
+/// 강조된 sector는 고정 흰색 액센트(`Tokens.Radial.accent`) + 살짝 확대.
+/// **ringColor를 따르지 않는다** — 크롬까지 사용자 색으로 물들이면 노랑·흰색을 고른 순간
+/// 밝은 wedge 위에 흰 라벨이 얹혀 읽을 수 없다 (DESIGN.md "Radial Accent").
 /// dead zone 40pt — 중심 근처에서 떼면 cancel (sector=nil).
 struct RadialMenuView: View {
     let center: CGPoint           // overlay 내 위치(toLocal 변환됨)
@@ -1105,12 +1106,31 @@ struct RadialMenuView: View {
     let subSubActiveStates: [Bool]?  // 활성 branch의 자식 강조
     let showHelp: Bool            // 처음 5회 동안만 하단에 사용법 한 줄 표시 (학습성)
     let showDesc: Bool            // 항목 위 dwell 시 하단에 해당 항목 설명 표시
-    let accentColor: Color
     let dismissing: Bool          // 닫는 중 — true가 되면 wedge가 역순으로 빙 둘러 사라진다
+    // 강조색은 인자로 받지 않는다 — ringColor와 무관하게 Tokens.Radial.accent(흰색) 고정.
+    // 크롬까지 사용자 색으로 물들이면 밝은 색을 고른 순간 라벨이 안 보인다 (DESIGN.md "Radial Accent").
 
     // 메인 sector 8종 — RadialMenuItem이 icon(SF Symbol)/label 단일 source.
     private var items: [(icon: String, label: String)] {
         CursorSettings.RadialMenuItem.allCases.map { ($0.icon, $0.label) }
+    }
+
+    // MARK: - wedge 상태 → tint / 라벨 색 (순수 함수 — unit test)
+
+    /// sub wedge의 강조 tint. 어두운 바탕 위에 얹히는 흰색의 불투명도.
+    /// 우선순위: 선택 > 현재값 > branch > leaf(tint 없음).
+    static func subTint(isSelected: Bool, isCurrent: Bool, isBranch: Bool) -> Double {
+        if isSelected { return Tokens.Radial.Tint.selected }
+        if isCurrent  { return Tokens.Radial.Tint.current }
+        if isBranch   { return Tokens.Radial.Tint.branch }
+        return 0
+    }
+
+    /// tint가 얹힌 wedge 위 라벨 색. **tint가 밝으면 검정으로 뒤집는다** —
+    /// 안 뒤집으면 밝은 바탕에 흰 글씨가 되어 안 보인다 (이 변경의 핵심).
+    /// 임계값은 branch(0.18)와 current(0.55) 사이. 강조색이 흰색 고정이라 판정도 고정이다.
+    static func labelColor(tint: Double) -> Color {
+        tint >= Tokens.Radial.Tint.current ? Tokens.Radial.labelOnLight : .white
     }
 
     /// 현재 hover 중인 항목(leaf→branch→sector 순)의 설명. leaf/sub에 desc가 없으면 상위로 폴백.
@@ -1160,11 +1180,16 @@ struct RadialMenuView: View {
                 let end = Angle.degrees(centerAngleDeg + 22.5)
                 let isActiveSector = selectedSector == i
                 let isMainSelected = isActiveSector && selectedSubItem == nil
-                let fill: Color = isMainSelected
-                    ? accentColor.opacity(0.9)
-                    : (isActiveSector ? accentColor.opacity(0.35) : Tokens.Surface.mainIdle)
+                // 어두운 바탕을 먼저 깔고 그 위에 tint를 얹는다 — tint만 그리면 흰 문서 위에서
+                // 옅어져 아이콘·라벨이 묻힌다 (바탕화면과 무관한 대비 보장).
+                let tint: Double = isMainSelected ? Tokens.Radial.Tint.selected
+                    : (isActiveSector ? Tokens.Radial.Tint.branch : 0)
                 PieWedge(startAngle: start, endAngle: end, innerRadius: deadRadius, outerRadius: mainOuter)
-                    .fill(fill)
+                    .fill(Tokens.Surface.mainIdle)
+                    .overlay(
+                        PieWedge(startAngle: start, endAngle: end, innerRadius: deadRadius, outerRadius: mainOuter)
+                            .fill(Tokens.Radial.accent.opacity(tint))
+                    )
                     .overlay(
                         PieWedge(startAngle: start, endAngle: end, innerRadius: deadRadius, outerRadius: mainOuter)
                             .stroke(Tokens.Stroke.guideMedium, lineWidth: 1)
@@ -1180,9 +1205,11 @@ struct RadialMenuView: View {
                 let centerAngleDeg = Double(i) * 45 - 90
                 let r = (deadRadius + mainOuter) / 2
                 let rad = centerAngleDeg * .pi / 180
+                // 선택된 wedge는 밝아지므로(tint 0.92) 아이콘을 검정으로 뒤집는다.
+                let isMainSelected = selectedSector == i && selectedSubItem == nil
                 Image(systemName: items[i].icon)
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundColor(.white)
+                    .foregroundColor(isMainSelected ? Tokens.Radial.labelOnLight : .white)
                     .opacity(appeared ? 1 : 0)
                     .animation(appearAnim(i), value: appeared)
                     .offset(x: cos(rad) * r, y: sin(rad) * r)
@@ -1195,7 +1222,7 @@ struct RadialMenuView: View {
                 let start = Angle.degrees(centerAngleDeg - 22.5)
                 let end = Angle.degrees(centerAngleDeg + 22.5)
                 ArcStroke(startAngle: start, endAngle: end, radius: mainOuter - 1.5)
-                    .stroke(accentColor.opacity(0.95), lineWidth: 3.0)
+                    .stroke(Tokens.Radial.accent.opacity(0.95), lineWidth: 3.0)
             }
 
             // 서브 wedge들 — 활성 sector에 서브가 있을 때 메인 sector 안에 균등 분할로 외부 확장
@@ -1214,16 +1241,16 @@ struct RadialMenuView: View {
                     let isCurrentSub = subActiveStates?[i] ?? false
                     let subItem = subItems[i]
                     let isBranch = subItem.isBranch
-                    // 바탕색: 선택(0.9) > 현재값(0.40) > branch(accent tint, 펼침 가능) > leaf(어두움).
-                    // branch는 옅은 accent로 깔아 leaf(단색)와 직관적으로 구분.
-                    let fill: Color = {
-                        if isSubSelected { return accentColor.opacity(0.9) }
-                        if isCurrentSub { return accentColor.opacity(0.40) }
-                        if isBranch { return accentColor.opacity(Tokens.Radial.branchFillOpacity) }
-                        return Tokens.Surface.subtle
-                    }()
+                    // 상태 tint: 선택(0.92) > 현재값(0.55) > branch(0.18, 펼침 가능) > leaf(0).
+                    // **어두운 바탕(subtle)을 먼저 깔고 그 위에 얹는다** — tint만 그리면 흰 문서 위에서
+                    // 옅어져 라벨이 묻힌다. 밝아지는 두 상태(current/selected)는 라벨을 검정으로 뒤집는다.
+                    let tint = Self.subTint(isSelected: isSubSelected, isCurrent: isCurrentSub, isBranch: isBranch)
                     PieWedge(startAngle: s, endAngle: e, innerRadius: mainOuter, outerRadius: subOuter)
-                        .fill(fill)
+                        .fill(Tokens.Surface.subtle)
+                        .overlay(
+                            PieWedge(startAngle: s, endAngle: e, innerRadius: mainOuter, outerRadius: subOuter)
+                                .fill(Tokens.Radial.accent.opacity(tint))
+                        )
                         .overlay(
                             PieWedge(startAngle: s, endAngle: e, innerRadius: mainOuter, outerRadius: subOuter)
                                 .stroke(Tokens.Stroke.guideMedium, lineWidth: 1)
@@ -1248,7 +1275,7 @@ struct RadialMenuView: View {
                             .minimumScaleFactor(Tokens.Radial.labelScale)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(Self.labelColor(tint: tint))   // 밝은 tint면 검정으로 뒤집힘
                     .frame(maxWidth: Tokens.Radial.subLabelWidth)
                     .opacity(subAppeared ? 1 : 0)
                     .offset(x: cos(radSub) * rSub, y: sin(radSub) * rSub)
@@ -1257,7 +1284,7 @@ struct RadialMenuView: View {
                     if subItem.isBranch {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.white.opacity(0.85))
+                            .foregroundColor(Self.labelColor(tint: tint).opacity(0.85))
                             .rotationEffect(.degrees(subCenterDeg))   // 방사 외향으로 회전
                             .offset(x: cos(radSub) * (subOuter - 9), y: sin(radSub) * (subOuter - 9))
                     }
@@ -1283,11 +1310,14 @@ struct RadialMenuView: View {
                     let e = Angle.degrees(ssStart + ssStep * Double(j + 1))
                     let isSel = selectedSubSubItem == j
                     let isCur = subSubActiveStates?[j] ?? false
-                    let fill: Color = isSel
-                        ? accentColor.opacity(0.9)
-                        : (isCur ? accentColor.opacity(0.40) : Tokens.Surface.subtle)
+                    // sub wedge와 동일 구조 — 어두운 바탕 + 상태 tint. 자식은 branch가 없다.
+                    let ssTint = Self.subTint(isSelected: isSel, isCurrent: isCur, isBranch: false)
                     PieWedge(startAngle: s, endAngle: e, innerRadius: subOuter, outerRadius: subSubOuter)
-                        .fill(fill)
+                        .fill(Tokens.Surface.subtle)
+                        .overlay(
+                            PieWedge(startAngle: s, endAngle: e, innerRadius: subOuter, outerRadius: subSubOuter)
+                                .fill(Tokens.Radial.accent.opacity(ssTint))
+                        )
                         .overlay(
                             PieWedge(startAngle: s, endAngle: e, innerRadius: subOuter, outerRadius: subSubOuter)
                                 .stroke(Tokens.Stroke.guideMedium, lineWidth: 1)
@@ -1302,7 +1332,7 @@ struct RadialMenuView: View {
                     let radSS = ssCenterDeg * .pi / 180
                     Text(kids[j].label)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Self.labelColor(tint: ssTint))   // 밝은 tint면 검정으로 뒤집힘
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(Tokens.Radial.labelScale)
