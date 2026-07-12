@@ -355,20 +355,14 @@ final class KeyboardHotkeyHandler {
                 settings.keystrokeTimeout = times[idx]
                 keystrokeOverlay.showStatusNotification(valueText("⌨", "키 입력 시간", "\(Int(times[idx]))\("초".loc)"))
             }
-        case 2:  // 효과 그룹 — 4개 독립 토글. sub 라벨과 알림 이름/이모지 일치
+        case 2:  // 효과 그룹 — sub 0·2는 leaf 토글, sub 1(트레일)은 branch → executeRadialSubSubAction.
             switch sub {
             case 0:
                 settings.isGlowEnabled.toggle()
                 keystrokeOverlay.showStatusNotification(statusText("💡", "글로우", on: settings.isGlowEnabled))
-            case 1:
-                settings.isTrailEnabled.toggle()
-                keystrokeOverlay.showStatusNotification(statusText("💨", "트레일", on: settings.isTrailEnabled))
             case 2:
                 settings.isIdlePulseEnabled.toggle()
                 keystrokeOverlay.showStatusNotification(statusText("💫", "정지펄스", on: settings.isIdlePulseEnabled))
-            case 3:
-                settings.isCometTailEnabled.toggle()
-                keystrokeOverlay.showStatusNotification(statusText("☄️", "코멧", on: settings.isCometTailEnabled))
             default: break
             }
         case 6:  // 좌표/각도 묶음 — 위치/방향 라벨 2종
@@ -386,6 +380,32 @@ final class KeyboardHotkeyHandler {
     }
 
     /// 3번째 ring(branch sub의 자식) 실행 — 값 배열은 RadialMenuItem의 공유 상수 사용.
+    // MARK: - 색 단축키 (⌃⌥1~7, ⌃⌥C)
+
+    /// 색 단축키가 겨냥하는 현재 색. **그리기 모드 중에는 펜 색, 아니면 링 색.**
+    /// 그리기 중 "색"은 당연히 펜 색이다 — 그렇지 않으면 ⌃⌥2를 눌렀을 때 펜은 그대로고
+    /// 커서 링만 빨개져서 앞뒤가 안 맞는다.
+    /// (라디얼 메뉴의 "링 색" sector는 라벨이 명시적이라 언제나 링 색을 바꾼다.)
+    private var colorHotkeyTarget: CursorSettings.RingColor {
+        guard let settings else { return .cyan }
+        return isDrawingModeActive ? settings.drawingColor : settings.ringColor
+    }
+
+    private var isDrawingModeActive: Bool {
+        drawingState?.isDrawingModeActive ?? false
+    }
+
+    private func applyColorHotkey(_ color: CursorSettings.RingColor) {
+        guard let settings, let keystrokeOverlay else { return }
+        if isDrawingModeActive {
+            settings.drawingColor = color
+            keystrokeOverlay.showStatusNotification(valueText("🎨", "그리기 색", color.label))
+        } else {
+            settings.ringColor = color
+            keystrokeOverlay.showStatusNotification(valueText("🎨", "링 색", color.label))
+        }
+    }
+
     private func executeRadialSubSubAction(sector: Int, sub: Int, subSub: Int) {
         guard let settings, let keystrokeOverlay else { return }
         typealias Item = CursorSettings.RadialMenuItem
@@ -406,6 +426,12 @@ final class KeyboardHotkeyHandler {
                 settings.magnifierSize = Item.magnifierSizes[subSub]
                 keystrokeOverlay.showStatusNotification(valueText("🔍", "돋보기 크기", "\(Int(Item.magnifierSizes[subSub]))pt"))
             }
+        case 2:  // 효과: sub 1 = 트레일 (none/cursor/comet 배타 선택)
+            guard sub == 1 else { return }
+            let modes = CursorSettings.TrailMode.allCases
+            guard subSub < modes.count else { return }
+            settings.trailMode = modes[subSub]
+            keystrokeOverlay.showStatusNotification(valueText("💨", "트레일", modes[subSub].label))
         case 3:  // 링 외형: 크기 / 투명도 / 두께 / 스타일
             switch sub {
             case 0:
@@ -550,17 +576,15 @@ final class KeyboardHotkeyHandler {
                 18: .yellow, 19: .red, 20: .blue, 21: .green, 23: .cyan, 22: .purple, 26: .white
             ]
             if let color = colorMap[event.keyCode] {
-                settings.ringColor = color
+                applyColorHotkey(color)
                 return
             }
             // ⌃⌥C 다음 색상으로 순환 — 발표 중 빠른 색 변경용. "C" for Color cycle.
             // 숫자 키는 색 전용으로 유지 (1~7 색 + 향후 확장), 순환은 알파벳으로 분리.
             if event.keyCode == 8 {  // "C" key
                 let cases = CursorSettings.RingColor.allCases.filter { $0 != .custom }
-                let currentIndex = cases.firstIndex(of: settings.ringColor) ?? 0
-                let next = cases[(currentIndex + 1) % cases.count]
-                settings.ringColor = next
-                keystrokeOverlay.showStatusNotification("🎨 \(next.label)")
+                let currentIndex = cases.firstIndex(of: colorHotkeyTarget) ?? 0
+                applyColorHotkey(cases[(currentIndex + 1) % cases.count])
                 return
             }
             // ⌃⌥, — Radial Menu 토글. 열기: 메뉴 등장 (메뉴 유지, 모디파이어 떼도 OK).

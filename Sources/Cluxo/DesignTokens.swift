@@ -23,17 +23,25 @@ enum Tokens {
 
     // MARK: Surface — 오버레이/패널 배경 (모두 검정 기반 반투명)
 
+    /// **불투명도는 가독성 장치다.** 이 패널들은 임의의 바탕화면 위에 뜬다 — 뒤에 문서·코드처럼
+    /// 글씨가 있으면 그게 회색으로 비쳐 메뉴 라벨과 섞인다. 검정 α로 덮으면 뒷배경의 명도 범위가
+    /// `[0, 1-α]`로 **압축**되므로, α를 올리는 것은 대비를 높이는 동시에 뒷글씨를 눌러 없앤다:
+    ///
+    ///   α=0.55 → 뒷글씨가 [0, 0.45] 범위로 비침 — 중간 회색, 또렷하게 읽힘 (라벨과 경쟁)
+    ///   α=0.85 → 뒷글씨가 [0, 0.15] 범위로 압축 — 거의 검정, 사실상 사라짐
+    ///
+    /// **텍스트를 얹는 surface는 0.78 이상**을 쓴다. 그 아래로 내리려면 blur 백드롭이 필요하다.
     enum Surface {
         /// 스포트라이트 dim 영역
         static let dim = Color.black.opacity(0.78)
-        /// radial menu wedge 비활성 배경, 키스트로크 알림 배경 등 일반 panel
-        static let panel = Color.black.opacity(0.72)
-        /// radial menu 중앙 컨텍스트 capsule / wedge 외 약한 veil
-        static let veil = Color.black.opacity(0.55)
-        /// 서브 wedge 비활성 배경 (메인보다 한 단계 더 진함 — 레이어 위계)
-        static let subtle = Color.black.opacity(0.65)
-        /// 메인 wedge 비활성 배경 (메뉴 안 카드)
-        static let mainIdle = Color.black.opacity(0.55)
+        /// 키스트로크 알림·dwell 설명 등 일반 panel — 텍스트가 얹힌다
+        static let panel = Color.black.opacity(0.85)
+        /// radial menu 중앙 컨텍스트 capsule / wedge 외 약한 veil — 텍스트가 얹힌다
+        static let veil = Color.black.opacity(0.78)
+        /// 서브 wedge 비활성 배경 — **라벨 텍스트가 얹히는 최악 케이스**라 가장 진하게
+        static let subtle = Color.black.opacity(0.85)
+        /// 메인 wedge 비활성 배경 (아이콘만 — 텍스트 없음)
+        static let mainIdle = Color.black.opacity(0.78)
     }
 
     // MARK: Stroke — 윤곽선/가이드
@@ -50,15 +58,52 @@ enum Tokens {
         static let textMuted   = Color.white.opacity(0.60)
     }
 
+    // MARK: Trail — 커서 트레일 / 코멧 테일 스트로크
+
+    /// 트레일 한 구간의 굵기·글로우. 꼬리(t=0)에서 머리(t=1)로 갈수록 굵고 진해진다.
+    /// 코어 스트로크 위에 3겹 글로우를 깔아 발광하는 느낌을 만든다 (바깥→안쪽 순으로 진해짐).
+    ///
+    ///   width:   core ────── +inner ────── +mid ────── +outer
+    ///   opacity: alpha+boost   ×0.38        ×0.13       ×0.05
+    struct TrailStroke {
+        /// 꼬리 끝(t=0) 코어 굵기.
+        let coreBase: CGFloat
+        /// 머리(t=1)에서 코어 굵기에 더해지는 양. 실제 굵기 = coreBase + coreRange * t.
+        let coreRange: CGFloat
+        /// 코어 굵기에 더할 글로우 3겹의 폭 (안쪽 → 바깥).
+        let glowWidths: (inner: CGFloat, mid: CGFloat, outer: CGFloat)
+        /// 글로우 3겹의 alpha 배율 (안쪽 → 바깥).
+        let glowOpacities: (inner: Double, mid: Double, outer: Double)
+        /// 코어 스트로크의 alpha 가산 — 꼬리 끝도 완전히 투명하진 않게 한다.
+        let coreOpacityBoost: Double
+
+        func coreWidth(at t: Double) -> CGFloat { coreBase + coreRange * CGFloat(t) }
+
+        /// 일반 커서 트레일 — 얇고 은은하다. 26개 샘플 슬라이딩 윈도우.
+        static let cursor = TrailStroke(
+            coreBase: 1.5, coreRange: 4.5,
+            glowWidths: (inner: 4, mid: 11, outer: 22),
+            glowOpacities: (inner: 0.38, mid: 0.13, outer: 0.05),
+            coreOpacityBoost: 0.12
+        )
+
+        /// 코멧 테일 (#18) — 드래그 중에만. 더 굵고 진하다. 14개 샘플(더 짧은 streak).
+        static let comet = TrailStroke(
+            coreBase: 3.0, coreRange: 7.0,
+            glowWidths: (inner: 6, mid: 14, outer: 28),
+            glowOpacities: (inner: 0.55, mid: 0.20, outer: 0.08),
+            coreOpacityBoost: 0.25
+        )
+    }
+
     // MARK: Tilt — 커서 링 3D 기울기 (rotation3DEffect)
 
     /// 링을 x축으로 기울여 "바닥에 누운 원"처럼 보이게 하는 3D 효과의 각도·원근 스케일.
     ///
     ///   totalTilt = warp(설정 ON이면 32°, OFF면 0°) + click(0° → 18°/28° → 0°)
     ///
-    /// totalTilt가 0이면 rotation3DEffect를 아예 적용하지 않는다 — 0도에 perspective를 주면
-    /// CALayer가 3D(non-affine) 레이어로 승격돼 외곽 이동 시 프레임버퍼에 잔상이 남는다.
-    /// 구현: `RingTilt` (OverlayContentView.swift).
+    /// totalTilt가 (사실상) 0이면 rotation3DEffect를 적용하지 않는다 — 고스트 잔상 완화책.
+    /// 가설·미해결 사항은 `RingTilt`(OverlayContentView.swift)와 DESIGN.md "Tilt" 참고.
     enum Tilt {
         /// 원근 왜곡 설정 ON일 때 링에 상시 적용되는 기울기. 클릭 틸트와 합산된다.
         static let warp: Double = 32

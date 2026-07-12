@@ -14,6 +14,9 @@ final class CursorSettings: ObservableObject {
     // v1.0.0: 첫 실행 default는 minimalist preset — 효과 절제, ring 자체로 강조.
     // 발견 가능한 옵션은 환경설정에서 ON. (글로우·정지펄스·앵커라인 등 default OFF로 변경)
     @Persisted("ringColor", default: RingColor.cyan) var ringColor: RingColor
+    /// 그리기 모드(⌃⌥D) 펜 색 — **링 색과 독립**이다. 발표 중 annotation 색을 바꿔도
+    /// 커서 링 색은 그대로 유지된다. (v1.3.0 이전엔 그리기 색 선택이 ringColor를 직접 바꿨다.)
+    @Persisted("drawingColor", default: RingColor.cyan) var drawingColor: RingColor
     @Persisted("ringShape", default: RingShape.circle) var ringShape: RingShape
     @Persisted("ringSize", default: RingSize.medium) var ringSize: RingSize
     @Persisted("ringOpacity", default: 1.0, debounce: 0.3) var ringOpacity: Double
@@ -44,9 +47,8 @@ final class CursorSettings: ObservableObject {
     @Persisted("isRingFillEnabled", default: true) var isRingFillEnabled: Bool
     @Persisted("isGlowEnabled", default: false) var isGlowEnabled: Bool
     @Persisted("isKeystrokeEnabled", default: false) var isKeystrokeEnabled: Bool
-    @Persisted("isTrailEnabled", default: false) var isTrailEnabled: Bool
+    @Persisted("trailMode", default: TrailMode.none) var trailMode: TrailMode  // 커서 경로 효과 — 트레일/코멧 배타 (같은 색 streak라 겹치면 뭉갠다)
     @Persisted("isAnchoredLineEnabled", default: false) var isAnchoredLineEnabled: Bool  // #17 — 자동 임계 기반, 평소 비-intrusive
-    @Persisted("isCometTailEnabled", default: false) var isCometTailEnabled: Bool  // #18 — 드래그 streak, 임팩트 커서 default off
     @Persisted("isDragAngleLabelEnabled", default: false) var isDragAngleLabelEnabled: Bool  // 드래그 중 각도 표시 (도면용 — default off)
     @Persisted("isIdlePulseEnabled", default: true) var isIdlePulseEnabled: Bool  // 1.5초 정지 시 1회 펄스 — "여기 보세요" 자연스러운 강조
     @Persisted("isTrackpadGesturesEnabled", default: false) var isTrackpadGesturesEnabled: Bool  // 4핀치/3·4 swipe 효과 — 비공식 API(MultitouchSupport), default off
@@ -93,6 +95,11 @@ final class CursorSettings: ObservableObject {
         ringColor == .custom ? customRingColor : ringColor.color
     }
 
+    /// 그리기 펜 색 — 링 색과 독립. `.custom`은 그리기 팔레트에 없지만 방어적으로 같이 처리한다.
+    var effectiveDrawingColor: Color {
+        drawingColor == .custom ? customRingColor : drawingColor.color
+    }
+
     // ColorPicker 드래그 중 매 변화마다 NSColor 변환+UserDefaults set 회피 (@Persisted와 동일한 0.3초 debounce)
     private var saveCustomColorTask: DispatchWorkItem?
 
@@ -104,6 +111,42 @@ final class CursorSettings: ObservableObject {
         if let uuids = UserDefaults.standard.array(forKey: "trustedMonitorUUIDs") as? [String] {
             trustedMonitorUUIDs = uuids
         }
+    }
+
+    // MARK: - 레거시 설정 마이그레이션
+
+    /// v1.3.0 이전: 트레일·코멧이 독립 Bool 2개(`isTrailEnabled`/`isCometTailEnabled`)라 둘 다 켤 수 있었다.
+    /// 둘 다 켜면 드래그 중 같은 색 streak가 겹쳐 서로 뭉개지므로 `TrailMode` 하나로 접었다.
+    ///
+    /// **`CursorSettings`를 만들기 전에 불러야 한다.** `@Persisted`는 property wrapper의 init에서
+    /// UserDefaults를 즉시 읽으므로(`Persisted.swift`), `CursorSettings.init()` 본문에서 옮기면 이미 늦다.
+    /// 호출부: `main.swift` (AppDelegate 생성 전).
+    ///
+    ///   isTrail  isComet  →  trailMode
+    ///   ───────────────────────────────
+    ///    false    false   →  .none      (기본값 — 키를 쓰지 않고 넘어간다)
+    ///    true     false   →  .cursor
+    ///    false    true    →  .comet
+    ///    true     true    →  .comet     (더 강한 효과를 의도했다고 본다)
+    nonisolated static func migrateLegacyTrailFlags(_ defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: "trailMode") == nil else { return }  // 이미 마이그레이션됨
+
+        let hadTrail = defaults.bool(forKey: "isTrailEnabled")
+        let hadComet = defaults.bool(forKey: "isCometTailEnabled")
+        defer {
+            defaults.removeObject(forKey: "isTrailEnabled")
+            defaults.removeObject(forKey: "isCometTailEnabled")
+        }
+        guard let mode = legacyTrailMode(hadTrail: hadTrail, hadComet: hadComet) else { return }
+        defaults.set(mode.rawValue, forKey: "trailMode")
+    }
+
+    /// 마이그레이션 결정 로직 — 순수 함수로 분리해 unit test한다.
+    /// nil이면 "쓸 게 없다"(둘 다 꺼짐) → 기본값 `.none`이 그대로 적용된다.
+    nonisolated static func legacyTrailMode(hadTrail: Bool, hadComet: Bool) -> TrailMode? {
+        if hadComet { return .comet }   // 둘 다 켰어도 코멧 우선
+        if hadTrail { return .cursor }
+        return nil
     }
 
     private func scheduleCustomColorSave() {
@@ -233,10 +276,12 @@ final class CursorSettings: ObservableObject {
             case .spotlight: return runtime.isSpotlightActive ? "\("켜짐".loc) · \(Int(settings.spotlightRadius))pt" : "꺼짐".loc
             case .magnifier: return runtime.isMagnifierActive ? "\("켜짐".loc) · \(String(format: "%.1f", settings.magnifierZoom))×" : "꺼짐".loc
             case .glow:
-                // ✨ 효과는 독립 토글 묶음이라 단일 ON/OFF 부정확 — 켜진 개수 노출
-                let on = [settings.isGlowEnabled, settings.isTrailEnabled,
-                          settings.isIdlePulseEnabled, settings.isCometTailEnabled].filter { $0 }.count
-                return "\(on)/4 \("켜짐".loc)"
+                // ✨ 효과는 독립 토글 묶음이라 단일 ON/OFF 부정확 — 켜진 개수 노출.
+                // 트레일은 3값(none/cursor/comet)이지만 "쓰고 있냐"로 접어서 함께 센다.
+                let on = [settings.isGlowEnabled,
+                          settings.trailMode != .none,
+                          settings.isIdlePulseEnabled].filter { $0 }.count
+                return "\(on)/3 \("켜짐".loc)"
             case .ringSize:  return settings.ringSize.label
             case .color:     return settings.ringColor.label
             case .ringShape: return settings.ringShape.label
@@ -261,9 +306,8 @@ final class CursorSettings: ObservableObject {
             case .glow:
                 switch i {
                 case 0: return settings.isGlowEnabled
-                case 1: return settings.isTrailEnabled
+                case 1: return settings.trailMode != .none   // branch — 자식 강조는 isSubSubCurrent
                 case 2: return settings.isIdlePulseEnabled
-                case 3: return settings.isCometTailEnabled
                 default: return false
                 }
             case .ringSize:
@@ -315,6 +359,10 @@ final class CursorSettings: ObservableObject {
                 case 3: let c = BorderStyle.allCases; return j < c.count && c[j] == settings.borderStyle
                 default: return false
                 }
+            case .glow:   // sub 1 = 트레일 branch (none/cursor/comet). sub 0·2는 leaf 토글.
+                guard sub == 1 else { return false }
+                let c = TrailMode.allCases
+                return j < c.count && c[j] == settings.trailMode
             default: return false
             }
         }
@@ -401,9 +449,10 @@ final class CursorSettings: ObservableObject {
             ]
             case .glow: return [
                 SubItem(icon: "lightbulb.fill", label: "글로우".loc, desc: "커서 주위에 은은한 빛 번짐을 더합니다.".loc),
-                SubItem(icon: "wind",           label: "트레일".loc, desc: "커서가 지나간 자리에 짧은 잔상을 남깁니다.".loc),
+                // 트레일·코멧은 배타(TrailMode) — 토글 2개가 아니라 branch 1개로 값을 고른다.
+                SubItem(icon: "wind",           label: "트레일".loc, desc: "커서 경로 효과를 고릅니다 — 둘 중 하나만 켜집니다.".loc,
+                        children: TrailMode.allCases.map { SubItem(label: $0.label, desc: $0.desc) }),
                 SubItem(icon: "target",         label: "정지펄스".loc, desc: "커서가 잠시 멈추면 물결 펄스로 위치를 알립니다.".loc),
-                SubItem(icon: "sparkle",        label: "코멧".loc, desc: "드래그할 때 혜성 같은 꼬리를 그립니다.".loc),
             ]
             case .ringSize: return [   // "링 외형" — 4개 branch
                 SubItem(label: "크기".loc, desc: "링의 지름을 정합니다.".loc, children: RingSize.allCases.map { SubItem(label: $0.label) }),
@@ -479,6 +528,36 @@ final class CursorSettings: ObservableObject {
             case .slow:   return "느리게".loc
             case .normal: return "보통".loc
             case .fast:   return "빠르게".loc
+            }
+        }
+    }
+
+    /// 커서 경로 효과 — **트레일과 코멧은 배타**다. 둘 다 같은 색 streak라, 함께 켜면 드래그 중
+    /// 겹쳐 그려져 서로 뭉갠다. 배타를 규칙이 아니라 **타입**으로 박아 "둘 다 켜짐"을 표현 불가능하게 했다.
+    /// (v1.3.0 이전의 Bool 2개는 `migrateLegacyTrailFlags`가 접어 넣는다.)
+    /// `allCases` 순서 = 환경설정 Picker · 라디얼 자식 fan의 표시 순서.
+    enum TrailMode: String, CaseIterable, Identifiable {
+        case none
+        /// 커서가 지나간 자리에 상시 남는 옅은 잔상 (26 샘플).
+        case cursor
+        /// 드래그 중에만 그리는 굵고 진한 streak (#18, 14 샘플).
+        case comet
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .none:   return "없음".loc
+            case .cursor: return "커서 트레일".loc
+            case .comet:  return "코멧 테일".loc
+            }
+        }
+
+        var desc: String {
+            switch self {
+            case .none:   return "커서 경로 효과를 쓰지 않습니다.".loc
+            case .cursor: return "커서가 지나간 자리에 짧은 잔상을 남깁니다.".loc
+            case .comet:  return "드래그할 때 혜성 같은 꼬리를 그립니다.".loc
             }
         }
     }

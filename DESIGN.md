@@ -47,12 +47,26 @@
 효과 추가 시 이 분류부터 결정. "이 효과는 사용자 의도의 강조인가, 백그라운드 피드백인가?"
 
 ### Surface (오버레이 배경)
-| Token | Value | 용도 |
-|---|---|---|
-| `surface.dim` | `Color.black.opacity(0.78)` | 스포트라이트 dim 영역 |
-| `surface.veil` | `Color.black.opacity(0.55)` | radial menu 중앙 컨텍스트 capsule 배경 |
-| `surface.subtle` | `Color.black.opacity(0.40)` | radial menu wedge 비활성 배경 |
-| `surface.glass` | `.regularMaterial` | 키스트로크 알림 배경 (NSVisualEffectView 사용) |
+| Token | Value | 용도 | 텍스트 얹힘 |
+|---|---|---|---|
+| `surface.dim` | `black.opacity(0.78)` | 스포트라이트 dim 영역 | — |
+| `surface.panel` | `black.opacity(0.85)` | 키스트로크 알림 · dwell 설명 캡슐 | ✓ |
+| `surface.subtle` | `black.opacity(0.85)` | radial sub wedge 비활성 배경 | ✓ |
+| `surface.veil` | `black.opacity(0.78)` | radial 중앙 컨텍스트 capsule · dead zone | ✓ |
+| `surface.mainIdle` | `black.opacity(0.78)` | radial 메인 wedge 비활성 배경 (아이콘만) | — |
+
+**Rule — 텍스트를 얹는 surface는 `0.78` 이상.** 불투명도는 스타일이 아니라 **가독성 장치**다.
+이 패널들은 임의의 바탕화면 위에 뜬다 — 뒤에 문서·코드처럼 글씨가 있으면 회색으로 비쳐 메뉴
+라벨과 섞인다. 검정 α로 덮으면 뒷배경의 명도 범위가 `[0, 1-α]`로 **압축**되므로, α를 올리는 건
+대비를 높이는 동시에 뒷글씨를 눌러 없앤다:
+
+```
+α=0.55 → 뒷글씨가 [0, 0.45] 범위로 비침 — 중간 회색, 또렷이 읽힘 (라벨과 경쟁)  ❌
+α=0.85 → 뒷글씨가 [0, 0.15] 범위로 압축 — 거의 검정, 사실상 사라짐              ✓
+```
+
+그 아래로 내리려면 blur 백드롭이 필요하다 (미검증 — 투명 오버레이 윈도우에서 SwiftUI Material이
+behind-window blur로 뜨는지 확인해야 한다).
 
 ### Sub Wedge State (radial menu)
 사용자 의도(hover)와 현재 상태(active)를 같은 채널(바탕색 fill)로 표현 — 텍스트 weight/opacity는 위계가 약하고 hover와 분리됨.
@@ -185,7 +199,11 @@ radial menu는 거리(distance)로 의도를 표현하는 컴포넌트라 별도
 
 ### 색
 
-stroke 색은 `CursorSettings.effectiveRingColor` (사용자 선택 ringColor) — startShape 시점에 캡처. 사용자가 stroke 도중 색 바꿔도 진행 중 도형은 원래 색 유지 (DESIGN.md "Active = ringColor follow" 일관성).
+stroke 색은 `CursorSettings.effectiveDrawingColor` (**`drawingColor` — 링 색과 독립**) — startShape 시점에 캡처. 사용자가 stroke 도중 색 바꿔도 진행 중 도형은 원래 색 유지.
+
+**Rule — 그리기 색은 커서 링 색을 건드리지 않는다.** 발표 중 annotation 색을 여러 번 바꿔도 커서 링은 한 색으로 고정돼 시각 앵커 역할을 유지한다. 그리기 모드 중의 모든 색 조작(툴바 dot, `⌃⌥1~7`, `⌃⌥C`)은 `drawingColor`로 간다. 라디얼 메뉴의 "링 색" sector는 라벨이 명시적이라 언제나 `ringColor`를 바꾼다.
+
+툴바 강조색(선택된 도구·두께·색 dot)도 `drawingColor`를 따라 "지금 이 색으로 그린다"를 한눈에 보여준다.
 
 ### Cursor 인디케이터
 
@@ -357,13 +375,17 @@ totalTilt = warp + click
 | Sector | Sub | SF Symbol |
 |---|---|---|
 | 효과 | 글로우 | `lightbulb.fill` |
-| 효과 | 트레일 | `wind` |
+| 효과 | 트레일 (branch) | `wind` |
 | 효과 | 정지펄스 | `target` |
-| 효과 | 코멧 | `sparkle` |
 | 좌표/각도 | 좌표 | `viewfinder` |
 | 좌표/각도 | 드래그각도 | `arrow.up.right` |
 
 값 선택형 sub(반경/줌/색/시간/링크기/모양)는 icon=nil 텍스트 단독.
+
+**트레일은 branch** — 자식 3개(없음 / 커서 트레일 / 코멧 테일)에서 하나를 고른다.
+트레일과 코멧은 **배타**다: 둘 다 같은 색 streak라 함께 켜면 드래그 중 겹쳐 서로 뭉갠다.
+`CursorSettings.TrailMode`가 배타를 타입으로 강제한다 (Bool 2개였던 v1.3.0 이전 설정은
+`migrateLegacyTrailFlags`가 접어 넣는다 — 둘 다 켰다면 코멧 우선).
 
 ### 알림(Keystroke Overlay) — emoji 유지
 
@@ -405,3 +427,7 @@ radial menu 등 사용자 액션의 알림은 단일 포맷:
 | 2026-06-01 | 등장/퇴장 순차 애니 + 잡아끌기 이동 | 한 번에 나타나면 평면적 — 12시→시계방향 순차(scale+fade), 닫을 땐 역순으로 "고급" 인상. 외곽 가이드 원은 미리 안 그리고 마지막에. 잡아끌기는 clamp 없이 모니터 union(인접 모니터 넘김, 빈 방향 거부) — 발표 중 메뉴 위치 재배치 |
 | 2026-06-01 | 마지막 확장 영역 이탈 = 닫기 (일관) | leaf는 sub 영역 너머, branch는 subSub 영역 너머로 끌면 닫기(✕). "더 갈 데 없는데 바깥으로 = 닫힘"이 leaf/branch 공통. 중심 dead zone엔 `surface.veil` 배경 추가 — 흰 배경에서도 흰 ✕/라벨 가독 |
 | 2026-06-02 | 항목 dwell 설명(도움말 툴팁) | 아이콘만 있는 메인 wedge·축약 라벨로는 각 항목이 뭘 하는지 입문자가 알기 어려움. 항목 위에 `dwellDelay`(0.6s) 머무르면 하단 캡슐로 설명 한 줄 — 빠른 조작은 방해 없이(머물러야만 등장), 학습은 보조. 설명은 sector/branch/토글 leaf에만 두고 색·숫자 leaf는 상위 sector 설명으로 폴백(자명한 항목까지 문구 늘리지 않음). first-5 help line과 자리 공유 → 설명 표시 중 help 양보 |
+| 2026-07-12 | 링 틸트 0에서 3D 레이어 해제 (`RingTilt`) | 커서 링 고스트 잔상 완화. `rotation3DEffect`를 항상 걸면 CALayer가 3D(non-affine) 레이어로 승격돼 컴포지터가 stale 픽셀을 남긴다는 **가설**(확정 아님 — DESIGN.md "Tilt" 참고). 조건부 적용엔 함정 2개: 뷰 아이덴티티가 바뀌어 스프링 보간이 죽으므로 `Animatable` 필수(슬로모션 빌드로 실측), 스프링이 정확히 0.0에 안착한다는 보장이 없으므로 `!= 0` 대신 epsilon. 틸트 상수 4종 `Tokens.Tilt` 이관 |
+| 2026-07-12 | 트레일 경로를 Catmull-Rom 곡선으로 + `lineCap: .butt` | ~15Hz 샘플링(66ms)에 직선(`addLine`) 연결이라 빠른 손동작이 각진 폴리라인으로 보였다. 샘플링을 올리는 건 CPU만 쓰고 폴리라인은 그대로 — 근본 해법은 점을 **지나는** 곡선(보간 스플라인). 부수 효과로 `.round` 캡을 버릴 수 있게 됐다: Catmull-Rom은 접선 연속(C1)이라 이음새 butt 캡이 정확히 맞닿아 겹치지 않는다 → 캡 겹침으로 알파가 이중 합성돼 샘플마다 찍히던 **밝은 점**이 사라짐. `TrailView`/`CometTailView` 중복은 `TrailCanvas` + `Tokens.TrailStroke`로 통합 |
+| 2026-07-12 | 트레일·코멧 배타 (`TrailMode`) | 둘 다 같은 색 streak라 함께 켜면 드래그 중 겹쳐 서로 뭉갠다. Bool 2개 → `enum TrailMode { none, cursor, comet }`로 **배타를 타입으로 강제**(규칙으로 두면 새 진입로에서 샌다). 라디얼 "트레일"은 3선택 branch로. 레거시 Bool은 `migrateLegacyTrailFlags`가 접어 넣는다(둘 다 켰다면 코멧 우선) — `@Persisted`가 wrapper init에서 즉시 읽으므로 `CursorSettings` 생성 **전**(`main.swift`)에 실행 |
+| 2026-07-12 | 그리기 색을 링 색과 분리 (`drawingColor`) | **2026-05-30 "모든 강조 색은 ringColor follow" 정책의 예외.** 그리기는 annotation 도구라 발표 중 색을 자주 바꾸는데, 그때마다 커서 링까지 바뀌면 링이 시각 앵커 역할을 못 한다. 그리기 모드 중의 모든 색 조작(툴바 dot·`⌃⌥1~7`·`⌃⌥C`)이 `drawingColor`로 간다 — 툴바만 바꾸면 그리는 중 `⌃⌥2`가 펜은 두고 링만 바꿔 앞뒤가 안 맞는다. 라디얼의 "링 색" sector는 라벨이 명시적이라 계속 `ringColor` |

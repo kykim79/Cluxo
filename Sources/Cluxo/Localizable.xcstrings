@@ -3490,6 +3490,72 @@
           }
         }
       }
+    },
+    "없음": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "커서 경로": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cursor Path"
+          }
+        }
+      }
+    },
+    "커서 경로 효과를 쓰지 않습니다.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No cursor path effect."
+          }
+        }
+      }
+    },
+    "커서 경로 효과를 고릅니다 — 둘 중 하나만 켜집니다.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a cursor path effect — only one can be active."
+          }
+        }
+      }
+    },
+    "커서 트레일은 이동 자취를 상시 잔상으로 남기고, 코멧 테일은 드래그할 때만 굵은 꼬리를 그림. 둘 중 하나만 켜집니다.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cursor Trail always leaves a fading path; Comet Tail draws a thick streak only while dragging. Only one can be active."
+          }
+        }
+      }
+    },
+    "그리기 색": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drawing Color"
+          }
+        }
+      }
     }
   }
 }

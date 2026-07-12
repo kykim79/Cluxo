@@ -10,6 +10,11 @@ if let raw = UserDefaults.standard.string(forKey: "preferredLanguage"),
     UserDefaults.standard.removeObject(forKey: "AppleLanguages")
 }
 
+// 레거시 설정 마이그레이션 — CursorSettings 생성 **전**에 돌려야 한다.
+// @Persisted는 property wrapper의 init에서 UserDefaults를 즉시 읽으므로
+// CursorSettings.init() 본문에서 옮기면 이미 늦다.
+CursorSettings.migrateLegacyTrailFlags()
+
 MainActor.assumeIsolated {
     let delegate = AppDelegate()
     NSApplication.shared.delegate = delegate

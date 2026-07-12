@@ -21,14 +21,18 @@ struct OverlayContentView: View {
                           isActive: runtime.isSpotlightActive, cursorOnScreen: cursorOnScreen,
                           edgeSoftness: settings.spotlightEdgeSoftness)
 
-            // 커서 트레일 — 좌표 변환은 TrailView 내부에서 (body 재계산 시 매번 filter+map 회피)
-            if settings.isTrailEnabled && !effects.trailPoints.isEmpty {
-                TrailView(trailPoints: effects.trailPoints, screenFrame: screenFrame, color: effectiveColor)
-            }
-
-            // #18 Comet Tail — 드래그 중 streak (별도 더 굵고 진한 trail)
-            if settings.isCometTailEnabled && !effects.dragTrailPoints.isEmpty {
-                CometTailView(points: effects.dragTrailPoints, screenFrame: screenFrame, color: effectiveColor)
+            // 커서 경로 효과 — 트레일/코멧 배타(TrailMode). 좌표 변환은 TrailCanvas 내부에서
+            // (body 재계산 시 매번 filter+map 회피)
+            switch settings.trailMode {
+            case .cursor where !effects.trailPoints.isEmpty:
+                TrailCanvas(points: effects.trailPoints, screenFrame: screenFrame,
+                            color: effectiveColor, stroke: .cursor)
+            case .comet where !effects.dragTrailPoints.isEmpty:
+                // #18 — 드래그 중에만 그리는 streak
+                TrailCanvas(points: effects.dragTrailPoints, screenFrame: screenFrame,
+                            color: effectiveColor, stroke: .comet)
+            default:
+                EmptyView()
             }
 
             // #17 Anchored Line — settings 토글 + 거리/시간 임계 만족 시만 표시.
@@ -249,7 +253,10 @@ struct OverlayContentView: View {
                                 .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
-                            DrawingToolbarView(drawing: drawing, settings: settings, accentColor: effectiveColor)
+                            // 툴바 강조색은 **펜 색** — 선택된 도구·두께·색 dot이 모두 펜 색으로 통일돼
+                            // "지금 이 색으로 그린다"가 한눈에 보인다. 커서 링 색과는 무관.
+                            DrawingToolbarView(drawing: drawing, settings: settings,
+                                               accentColor: settings.effectiveDrawingColor)
                         }
                         .animation(.easeOut(duration: 0.2), value: drawing.showOnboarding)
                         .padding(.leading, settings.drawingToolbarLeading)
@@ -371,45 +378,6 @@ struct SpotlightView: View {
     }
 }
 
-// MARK: - 컴맷 테일 (#18)
-
-/// 드래그 중에만 cursor 뒤에 streak. 기존 TrailView 베이스 + 더 굵고 진함.
-/// 14개 sample 슬라이딩 윈도우 (TrailView 26개보다 짧음 — 빠른 streak 느낌).
-struct CometTailView: View {
-    let points: [EffectsState.TrailPoint]
-    let screenFrame: CGRect
-    let color: Color
-
-    var body: some View {
-        Canvas { context, _ in
-            let positions: [CGPoint] = points.compactMap { tp in
-                guard screenFrame.contains(tp.position) else { return nil }
-                return CGPoint(x: tp.position.x - screenFrame.minX,
-                               y: screenFrame.maxY - tp.position.y)
-            }
-            let count = positions.count
-            guard count >= 2 else { return }
-            for i in 0..<(count - 1) {
-                let t = Double(i + 1) / Double(count)
-                let alpha = t * t   // 꼬리는 빨리 사라짐
-                let coreW = CGFloat(3.0 + t * 7.0)  // 일반 trail보다 굵음 (3~10)
-                var seg = Path()
-                seg.move(to: positions[i])
-                seg.addLine(to: positions[i + 1])
-                // 강한 glow 단계 (일반 trail보다 더 진함)
-                context.stroke(seg, with: .color(color.opacity(alpha * 0.08)),
-                               style: StrokeStyle(lineWidth: coreW + 28, lineCap: .round))
-                context.stroke(seg, with: .color(color.opacity(alpha * 0.20)),
-                               style: StrokeStyle(lineWidth: coreW + 14, lineCap: .round))
-                context.stroke(seg, with: .color(color.opacity(alpha * 0.55)),
-                               style: StrokeStyle(lineWidth: coreW + 6, lineCap: .round))
-                context.stroke(seg, with: .color(color.opacity(min(1.0, alpha + 0.25))),
-                               style: StrokeStyle(lineWidth: coreW, lineCap: .round))
-            }
-        }
-    }
-}
-
 // MARK: - 앵커 라인 (#17)
 
 /// 드래그 시작점에 작은 dot + 시작점→현재 위치 점선. 디자인·CAD 툴 느낌.
@@ -443,40 +411,51 @@ struct AnchoredLineView: View {
     }
 }
 
-// MARK: - 커서 트레일
+// MARK: - 커서 트레일 / 코멧 테일
 
-struct TrailView: View {
-    let trailPoints: [EffectsState.TrailPoint]
+/// 커서 트레일과 코멧 테일(#18)의 공용 렌더러. 굵기·글로우만 `Tokens.TrailStroke`로 갈린다.
+///
+/// 샘플 점들을 **Catmull-Rom 곡선**으로 잇는다 (`TrailGeometry`). 직선으로 이으면 ~15Hz
+/// 샘플링 탓에 빠른 손동작이 각진 폴리라인으로 보인다.
+///
+/// SwiftUI input(points/screenFrame)이 변경될 때만 body 호출됨.
+/// cursorPosition 등 다른 @Published 변경 시는 재계산되지 않아 비용 절감.
+struct TrailCanvas: View {
+    let points: [EffectsState.TrailPoint]
     let screenFrame: CGRect
     let color: Color
+    let stroke: Tokens.TrailStroke
 
-    // SwiftUI input(trailPoints/screenFrame)이 변경될 때만 body 호출됨.
-    // cursorPosition 등 다른 @Published 변경 시는 재계산되지 않아 비용 절감.
     var body: some View {
         Canvas { context, _ in
-            let positions: [CGPoint] = trailPoints.compactMap { tp in
-                guard screenFrame.contains(tp.position) else { return nil }
-                return CGPoint(x: tp.position.x - screenFrame.minX,
-                               y: screenFrame.maxY - tp.position.y)
-            }
+            let positions = TrailGeometry.canvasPositions(
+                points.map(\.position), screenFrame: screenFrame
+            )
             let count = positions.count
             guard count >= 2 else { return }
+
+            // 구간마다 굵기·투명도가 달라서(꼬리→머리) 통짜 Path가 아니라 조각으로 그린다.
+            //
+            // **lineCap은 .butt이어야 한다.** .round면 이음새에서 세그먼트 i의 끝 캡과 i+1의
+            // 시작 캡이 같은 자리에 겹쳐, 반투명 색이 두 번 합성돼(a₁+a₂(1-a₁) > a₁) 샘플 점마다
+            // 밝은 점이 찍힌다. Catmull-Rom은 접선 연속(C1)이라 이웃 세그먼트의 이음새 접선이
+            // 동일하고, butt 캡은 접선에 수직이므로 **정확히 맞닿는다** — 겹침도 틈도 없다.
+            // (직선 세그먼트였다면 굽은 곳에서 쐐기 틈이 생겨 .round가 필요했다.)
             for i in 0..<(count - 1) {
                 let t = Double(i + 1) / Double(count)  // 0=꼬리, 1=머리
                 let alpha = t * t                       // 2차 감쇠 — 꼬리 쪽 빠르게 사라짐
-                let coreW = CGFloat(1.5 + t * 4.5)
-                var seg = Path()
-                seg.move(to: positions[i])
-                seg.addLine(to: positions[i + 1])
+                let coreW = stroke.coreWidth(at: t)
+                let seg = TrailGeometry.segment(positions, at: i)
+
+                func band(_ extraWidth: CGFloat, _ opacity: Double) {
+                    context.stroke(seg, with: .color(color.opacity(opacity)),
+                                   style: StrokeStyle(lineWidth: coreW + extraWidth, lineCap: .butt))
+                }
                 // 외곽 글로우 → 중간 글로우 → 이너 글로우 → 코어
-                context.stroke(seg, with: .color(color.opacity(alpha * 0.05)),
-                               style: StrokeStyle(lineWidth: coreW + 22, lineCap: .round))
-                context.stroke(seg, with: .color(color.opacity(alpha * 0.13)),
-                               style: StrokeStyle(lineWidth: coreW + 11, lineCap: .round))
-                context.stroke(seg, with: .color(color.opacity(alpha * 0.38)),
-                               style: StrokeStyle(lineWidth: coreW + 4, lineCap: .round))
-                context.stroke(seg, with: .color(color.opacity(min(1.0, alpha + 0.12))),
-                               style: StrokeStyle(lineWidth: coreW, lineCap: .round))
+                band(stroke.glowWidths.outer, alpha * stroke.glowOpacities.outer)
+                band(stroke.glowWidths.mid,   alpha * stroke.glowOpacities.mid)
+                band(stroke.glowWidths.inner, alpha * stroke.glowOpacities.inner)
+                band(0,                       min(1.0, alpha + stroke.coreOpacityBoost))
             }
         }
     }
@@ -2064,7 +2043,8 @@ struct DrawingToolbarView: View {
 
     @ViewBuilder
     private func colorButton(color: CursorSettings.RingColor) -> some View {
-        let isSelected = settings.ringColor == color
+        // 그리기 툴바의 색 = 펜 색(drawingColor). 링 색과 독립이다.
+        let isSelected = settings.drawingColor == color
         let hint = keyHint(for: color)
         ZStack {
             Color.clear.frame(width: Tokens.Drawing.Toolbar.colorHitArea, height: Tokens.Drawing.Toolbar.colorHitArea)

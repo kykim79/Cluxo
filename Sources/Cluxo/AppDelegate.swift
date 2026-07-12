@@ -723,17 +723,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // 트레일 샘플링 (~15Hz throttle)
+        // 트레일 샘플링 (~15Hz throttle) — 트레일/코멧 배타(TrailMode)
         if now - lastTrailSampleTime > 0.066 {
             lastTrailSampleTime = now
-            if settings.isTrailEnabled {
+            switch settings.trailMode {
+            case .cursor:
                 effects.updateTrail(pos)
-            } else if !effects.trailPoints.isEmpty {
-                effects.clearTrail()
-            }
-            // #18 Comet Tail — 드래그 중에만 별도 streak sample
-            if runtime.isDragging && settings.isCometTailEnabled {
-                effects.updateDragTrail(pos)
+            case .comet:
+                // #18 — 드래그 중에만 streak sample
+                if runtime.isDragging { effects.updateDragTrail(pos) }
+                if !effects.trailPoints.isEmpty { effects.clearTrail() }
+            case .none:
+                if !effects.trailPoints.isEmpty { effects.clearTrail() }
             }
         }
 
@@ -843,16 +844,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         self.keystrokeOverlay.showStatusNotification("✏️ \("두께".loc) · \(Int(self.drawing.lineWidth))pt")
                         return
                     }
+                    // 그리기 펜 색은 링 색과 독립 — 발표 중 annotation 색을 바꿔도 커서 링은 그대로.
                     if let name = self.drawing.colorAt(pos),
                        let color = CursorSettings.RingColor(rawValue: name) {
-                        self.settings.ringColor = color
+                        self.settings.drawingColor = color
                         self.keystrokeOverlay.showStatusNotification("🎨 \(color.label)")
                         return
                     }
                     self.drawing.startShape(
                         at: pos,
                         modifiers: NSEvent.modifierFlags,
-                        color: self.settings.effectiveRingColor
+                        color: self.settings.effectiveDrawingColor
                     )
                     return
                 }

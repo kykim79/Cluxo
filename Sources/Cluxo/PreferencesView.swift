@@ -349,8 +349,14 @@ private struct EffectsTab: View {
                     Toggle("정지 시 펄스 강조", isOn: $settings.isIdlePulseEnabled)
                     desc("1.5초 멈추면 1회 확장 표시. \"여기 보세요\" 자연스러운 강조.")
 
-                    Toggle("커서 트레일", isOn: $settings.isTrailEnabled)
-                    desc("커서 이동 자취를 잔상으로 남김. 빠른 움직임 인식 ↑.")
+                    // 트레일·코멧은 배타(TrailMode) — 같은 색 streak라 겹치면 서로 뭉갠다.
+                    Picker("커서 경로", selection: $settings.trailMode) {
+                        ForEach(CursorSettings.TrailMode.allCases) { m in
+                            Text(m.label).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    desc("커서 트레일은 이동 자취를 상시 잔상으로 남기고, 코멧 테일은 드래그할 때만 굵은 꼬리를 그림. 둘 중 하나만 켜집니다.")
 
                     Toggle("흔들어서 강조", isOn: $settings.isShakeEnabled)
                     desc("마우스를 빠르게 여러 번 흔들면 커서 위치에 퍼지는 링 표시. 커서를 놓쳤을 때 찾기 좋음.")
@@ -369,9 +375,6 @@ private struct EffectsTab: View {
                 PrefSection(label: "드래그 효과") {
                     Toggle("드래그 앵커 라인", isOn: $settings.isAnchoredLineEnabled)
                     desc("100pt 또는 1초 이상 드래그 시 시작점에서 cursor까지 점선 표시. 영역 선택 시연에 유용.")
-
-                    Toggle("코멧 테일", isOn: $settings.isCometTailEnabled)
-                    desc("드래그 중 cursor 뒤로 streak. 빠른 드래그 방향이 시각적으로 잘 보임.")
 
                     Toggle("각도 라벨", isOn: $settings.isDragAngleLabelEnabled)
                     desc("드래그 중 cursor 옆에 회전 각도(°) 표시. 도면·일러스트레이션 작업용.")

@@ -6,7 +6,8 @@ import AppKit
 //
 // ⌃⌥D 그리기 모드 — 발표/스크린캐스트용 annotation.
 // 모드 활성 중: 좌클릭 드래그가 그리기. 모디파이어 조합으로 도구 결정 (drag start 시점).
-// 도형 색은 현재 ringColor를 따름 (DESIGN.md Active = ringColor follow).
+// 도형 색은 `settings.drawingColor` — **커서 링 색과 독립**이다. 발표 중 annotation 색을
+// 여러 번 바꿔도 커서 링은 한 색으로 고정돼 시각 앵커 역할을 유지한다 (DESIGN.md "Drawing → 색").
 // ESC로 clear + exit. ⌃⌥D 토글은 도형 유지 — 그린 후 모드 끄고 발표, 다시 켜서 추가 패턴.
 //
 // v0.7.0: 사각형/타원/형광펜/번호 뱃지 4종 추가. Cmd+Z 마지막 도형 제거. [/] 두께 조절.
@@ -117,7 +118,8 @@ final class DrawingState: ObservableObject {
         return false
     }
 
-    /// 색 dot hit-test. 적중 시 색 이름(RingColor.rawValue) 반환. caller가 settings.ringColor에 적용.
+    /// 색 dot hit-test. 적중 시 색 이름(RingColor.rawValue) 반환. caller가 settings.drawingColor에 적용.
+    /// (RingColor는 팔레트 enum을 재사용할 뿐 — 링 색을 바꾸지 않는다.)
     func colorAt(_ cocoaPoint: CGPoint) -> String? {
         for (name, rect) in colorFrames where rect.contains(cocoaPoint) {
             return name
