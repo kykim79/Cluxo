@@ -69,3 +69,22 @@ xcodebuild ... test -only-testing:CluxoTests/ShakeDetectionTests/test_horizontal
 ## Design System
 
 UI 효과·오버레이 시각 결정은 항상 `DESIGN.md`를 먼저 읽고 따른다. 색·spacing·corner radius·motion duration·spring 파라미터·radial menu 거리·notification 포맷이 거기에 토큰화되어 있고, 코드에서는 `DesignTokens.swift`의 `Tokens` enum으로 구현돼 있다. 새 효과 추가 시 토큰 외 값을 하드코딩하지 말 것 — `Tokens`에 없으면 먼저 토큰을 추가한다. 시스템 일관성이 깨진다. 이탈이 필요하면 명시적으로 사용자 승인 + Decisions Log 갱신.
+
+## Skill routing
+
+When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
+
+Key routing rules:
+- Product ideas/brainstorming → invoke /office-hours
+- Strategy/scope → invoke /plan-ceo-review
+- Architecture → invoke /plan-eng-review
+- Design system/plan review → invoke /design-consultation or /plan-design-review
+- Full review pipeline → invoke /autoplan
+- Bugs/errors → invoke /investigate
+- QA/testing site behavior → invoke /qa or /qa-only
+- Code review/diff check → invoke /review
+- Visual polish → invoke /design-review
+- Ship/deploy/PR → invoke /ship or /land-and-deploy
+- Save progress → invoke /context-save
+- Resume context → invoke /context-restore
+- Author a backlog-ready spec/issue → invoke /spec
