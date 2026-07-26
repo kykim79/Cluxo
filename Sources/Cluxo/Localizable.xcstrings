@@ -769,6 +769,16 @@
         }
       }
     },
+    "글로우가 링 주위로 번지는 세기. 약하면 은은하고, 강하면 또렷하게 빛납니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How strongly the glow spreads around the ring. Low is subtle, high glows brightly."
+          }
+        }
+      }
+    },
     "글로우 효과": {
       "localizations": {
         "en": {
@@ -3703,6 +3713,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "The cursor ring responds as you press and returns when you release. Dragging while held produces no effect, so only in-place clicks are emphasized."
+          }
+        }
+      }
+    },
+    "드래그 젤리 늘림": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag Jelly Stretch"
+          }
+        }
+      }
+    },
+    "드래그가 빠를수록 링이 이동 방향으로 늘어나는 젤리 효과. 느리거나 멈추면 원형을 유지합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The ring stretches in the direction of travel the faster you drag. It stays circular when slow or stopped."
+          }
+        }
+      }
+    },
+    "빠른 드래그에서 링이 늘어나는 정도. 약하면 은은하고, 강하면 크게 출렁입니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How much the ring stretches during fast drags. Subtle when low, bouncy when high."
           }
         }
       }

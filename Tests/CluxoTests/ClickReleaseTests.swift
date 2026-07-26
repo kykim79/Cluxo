@@ -141,13 +141,15 @@ final class ClickReleasePressHoldTests: XCTestCase {
     private func targets(_ style: CursorSettings.ClickReleaseStyle,
                          intensity: Double? = nil,
                          angle: Double? = nil,
-                         axis: CursorSettings.ClickReleaseTiltAxis = .horizontal)
+                         axis: CursorSettings.ClickReleaseTiltAxis = .horizontal,
+                         mirrored: Bool = false)
         -> (scale: CGFloat, tiltX: Double, tiltY: Double) {
         CursorRuntimeState.pressHoldTargets(
             style: style,
             scaleIntensity: intensity ?? self.intensity,
             tiltAngle: angle ?? self.angle,
-            tiltAxis: axis)
+            tiltAxis: axis,
+            mirrored: mirrored)
     }
 
     // MARK: - 스타일별 목표값 매핑
@@ -305,5 +307,145 @@ final class ClickReleaseScaleIntensityTests: XCTestCase {
             XCTAssertLessThan(t.press, 1.0, "intensity \(i): 수축 배율이 1 이상")
             XCTAssertGreaterThan(t.release, 1.0, "intensity \(i): 확대 배율이 1 이하")
         }
+    }
+}
+
+// 좌우 미러 (우클릭) — CursorRuntimeState.mirrorScale / mirrorAngle / mirrorTargets +
+// pressHoldTargets(mirrored:). 우클릭은 좌클릭을 rest 기준으로 반사한 값이어야 한다:
+//   - scale: rest 1.0 기준 반사 `2 − s` (수축 0.85 ↔ 확대 1.15, 확장 pulse 1.12 ↔ 수축 pulse 0.88)
+//   - tilt : rest 0° 기준 부호 반전 (반대 방향 열림)
+// 반사는 rest 고정점 involution이라 **활성 채널을 안 바꾼다**(배타 XOR가 좌·우 모두 성립).
+final class ClickReleaseMirrorTests: XCTestCase {
+
+    private let acc: CGFloat = 1e-9
+    private let intensity = Tokens.ClickPress.scaleIntensityDefault
+    private let angle = Tokens.Tilt.pressSwing
+
+    private func targets(_ style: CursorSettings.ClickReleaseStyle,
+                         intensity: Double? = nil,
+                         angle: Double? = nil,
+                         axis: CursorSettings.ClickReleaseTiltAxis = .horizontal,
+                         mirrored: Bool)
+        -> (scale: CGFloat, tiltX: Double, tiltY: Double) {
+        CursorRuntimeState.pressHoldTargets(
+            style: style,
+            scaleIntensity: intensity ?? self.intensity,
+            tiltAngle: angle ?? self.angle,
+            tiltAxis: axis,
+            mirrored: mirrored)
+    }
+
+    // MARK: - 단위 반사 함수
+
+    func test_mirrorScaleReflectsAboutOne() {
+        // 1.0 기준 반사 — 수축 ↔ 확대. legacy 값들로 확인.
+        XCTAssertEqual(CursorRuntimeState.mirrorScale(0.85), 1.15, accuracy: acc)   // 수축 → 확대
+        XCTAssertEqual(CursorRuntimeState.mirrorScale(1.12), 0.88, accuracy: acc)   // 확장 pulse → 수축 pulse
+        XCTAssertEqual(CursorRuntimeState.mirrorScale(1.0), 1.0, accuracy: acc)     // rest 고정점
+    }
+
+    func test_mirrorScaleIsInvolution() {
+        for s in stride(from: 0.5, through: 1.5, by: 0.05) {
+            let once = CursorRuntimeState.mirrorScale(CGFloat(s))
+            XCTAssertEqual(CursorRuntimeState.mirrorScale(once), CGFloat(s), accuracy: 1e-6)
+        }
+    }
+
+    func test_mirrorAngleFlipsSign() {
+        XCTAssertEqual(CursorRuntimeState.mirrorAngle(45), -45, accuracy: 1e-12)
+        XCTAssertEqual(CursorRuntimeState.mirrorAngle(-30), 30, accuracy: 1e-12)
+        XCTAssertEqual(CursorRuntimeState.mirrorAngle(0), 0, accuracy: 1e-12)      // rest 고정점
+    }
+
+    // MARK: - mirrorTargets: rest 고정점 · involution
+
+    func test_mirrorTargetsFixesRest() {
+        // rest (1.0, 0, 0)은 미러해도 그대로 — 활성 채널이 안 생긴다.
+        let m = CursorRuntimeState.mirrorTargets((scale: 1.0, tiltX: 0, tiltY: 0))
+        XCTAssertEqual(m.scale, 1.0, accuracy: acc)
+        XCTAssertEqual(m.tiltX, 0, accuracy: 1e-12)
+        XCTAssertEqual(m.tiltY, 0, accuracy: 1e-12)
+    }
+
+    func test_mirrorTargetsIsInvolution() {
+        // 두 번 미러하면 원상복귀(우클릭의 미러의 미러 = 좌클릭).
+        for style in CursorSettings.ClickReleaseStyle.allCases {
+            for axis in CursorSettings.ClickReleaseTiltAxis.allCases {
+                let fwd = targets(style, axis: axis, mirrored: false)
+                let twice = CursorRuntimeState.mirrorTargets(CursorRuntimeState.mirrorTargets(fwd))
+                XCTAssertEqual(twice.scale, fwd.scale, accuracy: 1e-6)
+                XCTAssertEqual(twice.tiltX, fwd.tiltX, accuracy: 1e-9)
+                XCTAssertEqual(twice.tiltY, fwd.tiltY, accuracy: 1e-9)
+            }
+        }
+    }
+
+    // MARK: - 스타일별 좌↔우 대칭
+
+    func test_scaleStyleMirrorsAboutOne() {
+        // 좌: 수축(<1). 우: 1.0 기준 반사 확대(>1). 정확히 2 − 좌.
+        let left = targets(.scale, mirrored: false)
+        let right = targets(.scale, mirrored: true)
+        XCTAssertLessThan(left.scale, 1.0)
+        XCTAssertGreaterThan(right.scale, 1.0)
+        XCTAssertEqual(right.scale, 2 - left.scale, accuracy: acc)
+        XCTAssertEqual(right.scale, CursorRuntimeState.mirrorScale(left.scale), accuracy: acc)
+        // tilt 채널은 둘 다 rest.
+        XCTAssertEqual(right.tiltX, 0, accuracy: 1e-12)
+        XCTAssertEqual(right.tiltY, 0, accuracy: 1e-12)
+    }
+
+    func test_tiltHorizontalMirrorsOppositeDirection() {
+        // 좌우 여닫이(Y축): 좌 = +angle, 우 = −angle (반대 방향으로 열림). X·scale은 rest.
+        let left = targets(.tilt, axis: .horizontal, mirrored: false)
+        let right = targets(.tilt, axis: .horizontal, mirrored: true)
+        XCTAssertEqual(left.tiltY, angle, accuracy: 1e-12)
+        XCTAssertEqual(right.tiltY, -angle, accuracy: 1e-12)
+        XCTAssertEqual(right.tiltX, 0, accuracy: 1e-12)
+        XCTAssertEqual(right.scale, 1.0, accuracy: acc)
+    }
+
+    func test_tiltVerticalMirrorsOppositeDirection() {
+        // 상하(X축): 좌 = +angle, 우 = −angle. Y·scale은 rest.
+        let left = targets(.tilt, axis: .vertical, mirrored: false)
+        let right = targets(.tilt, axis: .vertical, mirrored: true)
+        XCTAssertEqual(left.tiltX, angle, accuracy: 1e-12)
+        XCTAssertEqual(right.tiltX, -angle, accuracy: 1e-12)
+        XCTAssertEqual(right.tiltY, 0, accuracy: 1e-12)
+        XCTAssertEqual(right.scale, 1.0, accuracy: acc)
+    }
+
+    // MARK: - 배타 XOR 불변이 미러(우클릭)에서도 성립
+
+    func test_mirrorPreservesExclusiveChannel() {
+        for style in CursorSettings.ClickReleaseStyle.allCases {
+            for axis in CursorSettings.ClickReleaseTiltAxis.allCases {
+                for inten in [0.0, intensity, 1.0] {
+                    for ang in [Tokens.Tilt.pressSwingMin, angle, Tokens.Tilt.pressSwingMax] {
+                        let t = targets(style, intensity: inten, angle: ang, axis: axis, mirrored: true)
+                        let scaleActive = t.scale != 1.0
+                        let tiltActive = (t.tiltX != 0) || (t.tiltY != 0)
+                        XCTAssertTrue(scaleActive != tiltActive,
+                                      "mirror style \(style)/axis \(axis)/i \(inten)/a \(ang): scale↔tilt 배타 위반")
+                        XCTAssertFalse((t.tiltX != 0) && (t.tiltY != 0),
+                                       "mirror style \(style)/axis \(axis): 두 틸트 축 동시 활성")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - scale 릴리스 pulse도 미러 (좌 확장 ↔ 우 수축)
+
+    func test_scaleReleasePulseMirrors() {
+        // 좌 릴리스 = 확장 정점(>1). 우 릴리스 = 1.0 기준 반사(수축 pulse<1). AppDelegate가
+        // releaseRingPress(mirrored:)에서 mirrorScale(release)로 쓰는 값과 동일.
+        let releaseLeft = CursorRuntimeState.scaleTargets(intensity: intensity).release
+        let releaseRight = CursorRuntimeState.mirrorScale(releaseLeft)
+        XCTAssertGreaterThan(releaseLeft, 1.0)                        // 좌: 확장
+        XCTAssertLessThan(releaseRight, 1.0)                          // 우: 수축
+        XCTAssertEqual(releaseRight, 2 - releaseLeft, accuracy: acc)  // 1.0 기준 반사
+        XCTAssertEqual(releaseLeft, 1.12, accuracy: 1e-4)            // 기본 강도 legacy
+        XCTAssertEqual(releaseRight, 0.88, accuracy: 1e-4)          // 미러 정점
     }
 }

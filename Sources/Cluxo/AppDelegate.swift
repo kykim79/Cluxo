@@ -903,7 +903,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     // scale 확장 정점은 강도(clickReleaseScaleIntensity)로 결정 — begin의 수축과 같은 강도.
                     self.runtime.releaseRingPress(
                         style: self.settings.clickReleaseStyle,
-                        scaleIntensity: self.settings.clickReleaseScaleIntensity
+                        scaleIntensity: self.settings.clickReleaseScaleIntensity,
+                        mirrored: false   // 좌클릭 = 정방향
                     )
                 } else {
                     // 기본 모드(down 즉시) — 파동 + 클릭 pulse (무변경).
@@ -921,11 +922,40 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     style: self.settings.clickReleaseStyle,
                     scaleIntensity: self.settings.clickReleaseScaleIntensity,
                     tiltAngle: self.settings.clickReleaseTiltAngle,
-                    tiltAxis: self.settings.clickReleaseTiltAxis
+                    tiltAxis: self.settings.clickReleaseTiltAxis,
+                    mirrored: false   // 좌클릭 = 정방향
                 )
             }
             // 드래그(deadband 초과)·라디얼 소비 — 확장 pulse 없이 링을 조용히 원래 크기로 복귀.
             monitor?.onLeftPressCancel = { [weak self] in
+                guard let self else { return }
+                self.runtime.cancelRingPress()
+            }
+            // 우클릭 press 변형 (mouse-up 클릭 효과 모드) — 좌클릭과 **좌우 미러**. 설정(스타일·강도·각도·방향)은
+            // 좌우 공유하고 mirrored: true만 다르다. 기본 즉시 모드의 우클릭 파동은 onRightClick이 그대로 담당(무변경).
+            monitor?.onRightPressBegin = { [weak self] _ in
+                guard let self else { return }
+                self.registerCursorActivity()
+                self.runtime.beginRingPress(
+                    style: self.settings.clickReleaseStyle,
+                    scaleIntensity: self.settings.clickReleaseScaleIntensity,
+                    tiltAngle: self.settings.clickReleaseTiltAngle,
+                    tiltAxis: self.settings.clickReleaseTiltAxis,
+                    mirrored: true    // 우클릭 = 좌우 미러
+                )
+            }
+            // 우클릭 제자리 뗌 — 미러 릴리스(우: 부푼 링이 수축 pulse / 반대방향 닫힘). onRightClick(즉시 파동)과 분리.
+            monitor?.onRightPressRelease = { [weak self] _ in
+                guard let self else { return }
+                self.registerCursorActivity()
+                self.runtime.releaseRingPress(
+                    style: self.settings.clickReleaseStyle,
+                    scaleIntensity: self.settings.clickReleaseScaleIntensity,
+                    mirrored: true    // 우클릭 = 좌우 미러
+                )
+            }
+            // 우클릭 드래그·라디얼 소비 — 미러 pulse 없이 링 변형을 조용히 복귀(좌우 공통 rest라 mirrored 무관).
+            monitor?.onRightPressCancel = { [weak self] in
                 guard let self else { return }
                 self.runtime.cancelRingPress()
             }

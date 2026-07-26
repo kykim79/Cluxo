@@ -58,9 +58,20 @@ final class CursorSettings: ObservableObject {
     @Persisted("borderWeight", default: BorderWeight.thin) var borderWeight: BorderWeight
     @Persisted("borderStyle", default: BorderStyle.solid) var borderStyle: BorderStyle
     @Persisted("perspectiveWarping", default: false) var isPerspectiveWarping: Bool
+    /// #16 젤리 stretch — 드래그가 빠를수록 링이 이동 방향으로 늘어난다. **default on**(현행 동작 유지).
+    /// OFF면 stretch 완전 비활성(드래그해도 원 유지). 세기는 `velocityStretchIntensity`.
+    @Persisted("isVelocityStretchEnabled", default: true) var isVelocityStretchEnabled: Bool
+    /// #16 젤리 stretch 세기(최대 편차 배율). 기본값 = `Tokens.VelocityStretch.intensityDefault`(1.0)이라
+    /// max stretch가 속도 비례화 직후와 픽셀 동일(회귀 없음). 범위 `intensityMin`~`Max`. 슬라이더라 debounce.
+    @Persisted("velocityStretchIntensity", default: Tokens.VelocityStretch.intensityDefault, debounce: 0.3) var velocityStretchIntensity: Double
     @Persisted("hasInnerRing", default: false) var hasInnerRing: Bool
     @Persisted("isRingFillEnabled", default: true) var isRingFillEnabled: Bool
     @Persisted("isGlowEnabled", default: false) var isGlowEnabled: Bool
+    /// 글로우 세기(baseline 배율). `isGlowEnabled` ON일 때 링 주위 3겹 glow의 불투명도에 곱해진다.
+    /// 최종 glow = baseline(이 값 × 계수) × 동적 glowMultiplier(idle·드래그속도로 강해짐) — 사용자가
+    /// baseline을, idle이 그 위 배율을 담당한다. 기본값 = `Tokens.Glow.intensityDefault`(1.0)이라
+    /// 강도 도입 이전과 픽셀 동일. 범위는 `Tokens.Glow.intensityMin`~`Max`. 슬라이더라 debounce.
+    @Persisted("glowIntensity", default: Tokens.Glow.intensityDefault, debounce: 0.3) var glowIntensity: Double
     @Persisted("isKeystrokeEnabled", default: false) var isKeystrokeEnabled: Bool
     @Persisted("trailMode", default: TrailMode.none) var trailMode: TrailMode  // 커서 경로 효과 — 트레일/코멧 배타 (같은 색 streak라 겹치면 뭉갠다)
     @Persisted("isAnchoredLineEnabled", default: false) var isAnchoredLineEnabled: Bool  // #17 — 자동 임계 기반, 평소 비-intrusive

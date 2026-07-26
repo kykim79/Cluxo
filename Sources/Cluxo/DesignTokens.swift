@@ -130,6 +130,64 @@ enum Tokens {
         static let activationEpsilon: Double = 0.01
     }
 
+    // MARK: Glow — 커서 링 주위 빛 번짐 (3겹 shadow)
+
+    /// 커서 링 주위에 깔리는 3겹 `.shadow` glow(`isGlowEnabled` ON일 때). 안쪽(불투명·좁음)에서
+    /// 바깥(옅음·넓음)으로 갈수록 opacity는 낮아지고 radius는 커진다 — 코어에서 발광이 퍼지는 느낌.
+    ///
+    ///   layer:   inner ───── mid ───── outer
+    ///   opacity: 0.9         0.5        0.2   (×강도×링불투명도×glowMultiplier, 1로 clamp)
+    ///   radius:  ×0.9        ×2.2       ×4.0  (×glowBase×glowMultiplier)
+    ///
+    /// 한 겹의 최종 불투명도·반경에는 **동적 `glowMultiplier`**(idle 시 강해지고 드래그 속도로 boost)가
+    /// 곱해진다. 그 위에 사용자 **강도**(`CursorSettings.glowIntensity`)가 baseline으로 곱해져
+    /// `최종 = baseline(계수×강도) × glowMultiplier` 구조가 된다. 강도 기본값(`intensityDefault`=1.0)이면
+    /// 강도 도입 이전과 **픽셀 동일**하다(계수에 1.0을 곱해 변화 없음). 매핑은 순수함수
+    /// `CursorRingView.glowLayerOpacity(...)`로 분리해 unit test.
+    ///
+    /// (이전엔 이 값들이 `OverlayContentView`의 shadow 모디파이어에 리터럴로 박혀 있었다 — 강도 조절
+    /// 도입과 함께 토큰으로 승격.)
+    enum Glow {
+        /// glowBase = 링 선 두께 × `widthFactor` + `widthBase`. 3겹 반경의 공통 배수.
+        static let widthFactor: CGFloat = 0.8
+        static let widthBase: CGFloat = 4
+        /// 3겹 불투명도 계수 (안 → 밖). 강도·링불투명도·glowMultiplier가 곱해진다.
+        static let opacityInner: Double = 0.9
+        static let opacityMid: Double = 0.5
+        static let opacityOuter: Double = 0.2
+        /// 3겹 반경 배율 (안 → 밖). glowBase·glowMultiplier가 곱해진다.
+        static let radiusInner: CGFloat = 0.9
+        static let radiusMid: CGFloat = 2.2
+        static let radiusOuter: CGFloat = 4.0
+        /// 강도 슬라이더 — baseline 불투명도 계수에 곱하는 배율. 기본 1.0은 현행 렌더와 픽셀 동일한 앵커.
+        /// 범위 하한(0.3)은 "은은하지만 분명히 있는" glow, 상한(2.0)은 mid/outer 겹이 뚜렷이 진해지는 강한 glow
+        /// (inner 겹은 강도 ~1.1에서 1.0으로 saturate하지만 넓은 두 겹이 계속 진해져 세기 인지가 이어진다).
+        static let intensityDefault: Double = 1.0
+        static let intensityMin: Double = 0.3
+        static let intensityMax: Double = 2.0
+    }
+
+    // MARK: VelocityStretch — 드래그 속도에 비례한 링 젤리 늘림 (#16)
+
+    /// 드래그 중 링이 이동 방향으로 늘어나는 "젤리 stretch"(#16 Velocity Stretch).
+    /// 속도에 **완전 비례**한다 — 속도 0(정지·미세 이동·클릭)이면 편차 0으로 **원형을 유지**하고,
+    /// 속도가 오를수록 x는 늘고 y는 줄어 타원이 된다.
+    ///
+    /// **baseline stretch를 두지 않는 이유:** 이전엔 `isDragging`이 켜지기만 하면(트랙패드 클릭의 미세
+    /// 이동 포함) 속도 0에도 baseline 타원(x=1.05/y=0.95)이 걸려 "마우스를 고정하고 클릭해도 가끔
+    /// 왜곡"이 보였다. 속도 완전 비례화로 이 baseline을 제거해 근본 해결한다.
+    enum VelocityStretch {
+        /// 최대 편차(강도 1.0 · velocityRatio 1.0에서). x는 +방향으로 늘고 y는 −방향으로 줄어든다.
+        /// 이 값에서 x=1.0+0.50=1.5, y=1.0−0.30=0.7 → 속도 비례화 이전의 max stretch와 **픽셀 동일**.
+        static let xDeviation: CGFloat = 0.50
+        static let yDeviation: CGFloat = 0.30
+        /// 강도 슬라이더 — 위 편차에 곱하는 배율. 기본 1.0은 max stretch가 현행과 픽셀 동일한 앵커.
+        /// 0이면 편차 0(드래그해도 원), 상한(2.0)이면 편차 2배로 과장된 젤리. (완전 off는 토글이 담당.)
+        static let intensityDefault: Double = 1.0
+        static let intensityMin: Double = 0.0
+        static let intensityMax: Double = 2.0
+    }
+
     // MARK: Motion — DESIGN.md 모션 토큰의 Swift Animation 매핑
 
     enum Motion {

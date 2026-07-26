@@ -589,6 +589,9 @@ struct RingAppearance {
     let hasInnerRing: Bool
     let isRingFillEnabled: Bool
     let isGlowEnabled: Bool
+    let glowIntensity: Double
+    let isVelocityStretchEnabled: Bool
+    let velocityStretchIntensity: Double
 
     @MainActor
     init(settings: CursorSettings, effectiveColor: Color) {
@@ -602,6 +605,9 @@ struct RingAppearance {
         self.hasInnerRing = settings.hasInnerRing
         self.isRingFillEnabled = settings.isRingFillEnabled
         self.isGlowEnabled = settings.isGlowEnabled
+        self.glowIntensity = settings.glowIntensity
+        self.isVelocityStretchEnabled = settings.isVelocityStretchEnabled
+        self.velocityStretchIntensity = settings.velocityStretchIntensity
     }
 }
 
@@ -653,8 +659,36 @@ struct CursorRingView: View {
     /// 링에 적용할 X축 3D 기울기 — 설정(원근 왜곡)만 반영한다.
     /// (클릭 순간 위아래 틸트는 2026-07-26 제거. 상하 press 틸트 `ringClickTiltX`는 별개 채널/모디파이어라
     /// 여기에 합산하지 않는다.) 순수 함수로 분리해 unit test한다 (body는 이 함수를 호출만 한다).
+    /// #16 Velocity Stretch — 드래그 속도(0~1 정규화)와 사용자 강도로 링의 x/y 비대칭 배율을 계산.
+    ///
+    /// **속도에 완전 비례**한다: `velocityRatio=0`이면 `(1.0, 1.0)`=원을 돌려줘 정지·미세 이동·클릭 시
+    /// 왜곡이 없다(트랙패드 클릭 미세 이동으로 `isDragging`이 켜져도 원 유지 — 클릭 왜곡 근본 해결).
+    /// 속도가 오를수록 x는 늘고 y는 준다. 토글 OFF(`enabled=false`)거나 드래그 아님이면 항상 `(1.0, 1.0)`.
+    /// 강도는 최대 편차에 곱해진다(강도 0=편차 없음, 기본 1.0=현행 max와 픽셀 동일).
+    /// body는 이 함수를 호출만 한다 — 순수 함수라 unit test.
+    /// - Returns: (x배율, y배율). x≥1.0, 0<y≤1.0 (기본 강도·최대 속도에서 1.5 / 0.7).
+    static func velocityStretch(isDragging: Bool, enabled: Bool,
+                                velocityRatio: CGFloat, intensity: Double) -> (x: CGFloat, y: CGFloat) {
+        guard isDragging, enabled else { return (1.0, 1.0) }
+        let r = max(0, min(1, velocityRatio))      // 방어적 clamp (호출부도 clamp하지만 순수함수 단독 계약)
+        let i = CGFloat(max(0, intensity))
+        let x = 1.0 + Tokens.VelocityStretch.xDeviation * r * i
+        let y = 1.0 - Tokens.VelocityStretch.yDeviation * r * i
+        return (x, y)
+    }
+
     static func totalTilt(isPerspectiveWarping: Bool) -> Double {
         isPerspectiveWarping ? Tokens.Tilt.warp : 0
+    }
+
+    /// glow 한 겹의 최종 불투명도(0~1 clamp). baseline = 계수 × 사용자 강도, 여기에 링 불투명도와
+    /// **동적 `glowMultiplier`**(idle·드래그속도 boost)를 곱한다 → `baseline × glowMultiplier` 구조.
+    /// 강도 기본값(`Tokens.Glow.intensityDefault`=1.0)이면 강도 도입 이전 식
+    /// `min(1, 계수 × 링불투명도 × glowMultiplier)`과 **정확히 동일**(계수에 1.0 곱). 강도에 대해
+    /// 단조 비감소(clamp가 단조성 보존). body는 이 함수를 호출만 한다. 순수 함수라 unit test.
+    static func glowLayerOpacity(coefficient: Double, ringOpacity: Double,
+                                 glowMultiplier: Double, intensity: Double) -> Double {
+        min(1, coefficient * intensity * ringOpacity * glowMultiplier)
     }
 
     @ViewBuilder
@@ -686,13 +720,19 @@ struct CursorRingView: View {
         let speedBoost: Double = motion.isDragging ? Double(velocityRatio) * 1.5 : 0
         let glowM = motion.glowMultiplier + speedBoost
 
-        // #16 Velocity Stretch — jelly stretch가 속도에 비례. 느리면 거의 원형, 빠르면 더 길게.
-        // 0pt/s: x=1.05, y=0.95 (약한 hint). 1000pt/s+: x=1.5, y=0.7 (max stretch).
-        let xStretch: CGFloat = motion.isDragging ? 1.05 + 0.45 * velocityRatio : 1.0
-        let yStretch: CGFloat = motion.isDragging ? 0.95 - 0.25 * velocityRatio : 1.0
+        // #16 Velocity Stretch — jelly stretch를 속도에 **완전 비례**. 속도 0(정지·미세 이동·클릭)이면 원,
+        // 빠를수록 타원. 토글·강도는 설정(appearance). 매핑은 순수함수 `velocityStretch`(unit test).
+        let stretch = Self.velocityStretch(
+            isDragging: motion.isDragging,
+            enabled: appearance.isVelocityStretchEnabled,
+            velocityRatio: velocityRatio,
+            intensity: appearance.velocityStretchIntensity
+        )
 
         let g = CGFloat(glowM)
-        let glowBase = appearance.borderWeight.lineWidth * 0.8 + 4
+        let glowBase = appearance.borderWeight.lineWidth * Tokens.Glow.widthFactor + Tokens.Glow.widthBase
+        // 사용자 강도(baseline). 3겹 불투명도에 계수와 함께 곱해진다 — 반경은 glowMultiplier가 담당(강도 무관).
+        let gi = appearance.glowIntensity
         let totalTilt = Self.totalTilt(
             isPerspectiveWarping: appearance.isPerspectiveWarping
         )
@@ -711,10 +751,10 @@ struct CursorRingView: View {
             // 바깥 링 (불투명)
             ringShape(diameter: appearance.size, style: strokeStyle, ringOpacity: appearance.opacity)
         }
-        .shadow(color: glowEnabled ? appearance.color.opacity(min(1, 0.9 * appearance.opacity * glowM)) : .clear, radius: glowEnabled ? glowBase * 0.9 * g : 0)
-        .shadow(color: glowEnabled ? appearance.color.opacity(min(1, 0.5 * appearance.opacity * glowM)) : .clear, radius: glowEnabled ? glowBase * 2.2 * g : 0)
-        .shadow(color: glowEnabled ? appearance.color.opacity(min(1, 0.2 * appearance.opacity * glowM)) : .clear, radius: glowEnabled ? glowBase * 4.0 * g : 0)
-        .scaleEffect(x: xStretch, y: yStretch)
+        .shadow(color: glowEnabled ? appearance.color.opacity(Self.glowLayerOpacity(coefficient: Tokens.Glow.opacityInner, ringOpacity: appearance.opacity, glowMultiplier: glowM, intensity: gi)) : .clear, radius: glowEnabled ? glowBase * Tokens.Glow.radiusInner * g : 0)
+        .shadow(color: glowEnabled ? appearance.color.opacity(Self.glowLayerOpacity(coefficient: Tokens.Glow.opacityMid, ringOpacity: appearance.opacity, glowMultiplier: glowM, intensity: gi)) : .clear, radius: glowEnabled ? glowBase * Tokens.Glow.radiusMid * g : 0)
+        .shadow(color: glowEnabled ? appearance.color.opacity(Self.glowLayerOpacity(coefficient: Tokens.Glow.opacityOuter, ringOpacity: appearance.opacity, glowMultiplier: glowM, intensity: gi)) : .clear, radius: glowEnabled ? glowBase * Tokens.Glow.radiusOuter * g : 0)
+        .scaleEffect(x: stretch.x, y: stretch.y)
         .rotationEffect(motion.isDragging ? Angle(radians: motion.dragAngle) : .zero)
         .scaleEffect(motion.clickScale)
         .scaleEffect(motion.isDragging ? 1.0 : breathingScale)

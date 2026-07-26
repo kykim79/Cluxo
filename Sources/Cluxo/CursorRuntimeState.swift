@@ -165,9 +165,37 @@ final class CursorRuntimeState: ObservableObject {
     // 표현은 `clickReleaseStyle`로 **배타 택일**: 링 축소·확대(scale) 또는 좌우 여닫이 틸트(tilt).
     // triggerClickPulse는 일시적 수축→복귀지만, press는 **누르는 동안 변형을 유지**해야 하므로
     // 복귀 Task를 걸지 않고 목표값에 세팅해 둔다 — release/drag가 명시적으로 복귀시킨다.
-    // idle은 이 두 채널(ringClickScale/ringClickTiltY)을 건드리지 않으므로(글로우/가시성만 변경),
-    // 유지 중 변형이 흔들리지 않는다.
+    // idle은 이 세 채널(ringClickScale/ringClickTiltX/ringClickTiltY)을 건드리지 않으므로(글로우/가시성만
+    // 변경), 유지 중 변형이 흔들리지 않는다.
+    //
+    // **좌우 버튼:** 좌클릭은 정방향, 우클릭은 **좌우 미러**(아래 mirror 순수 함수)로 구분한다. 설정
+    // (스타일·강도·각도·방향)은 좌우 **공유**하고, 미러 변환만 다르다. `mirrored: Bool` 인자로 경로를 가른다.
+    // 상태(`isRingPressed`)는 좌/우를 구분하지 않는 **단일 플래그(마지막 press 기준)** — 커서 링은 하나뿐이라
+    // 동시에 한 변형만 표현 가능하고, 모든 release/cancel 경로가 rest(scale 1.0 / tilt 0°)로 수렴하므로
+    // 좌우 동시 press 같은 희귀 인터리브에서도 최종 상태는 항상 rest다(엣지: 아래 각 메서드 주석 참조).
     private var isRingPressed = false
+
+    // MARK: 좌우 미러 (우클릭)
+    //
+    // 우클릭 press-release는 좌클릭과 **좌우 미러**로 구분된다. 미러는 각 채널을 rest 기준으로 **반사**한다:
+    //   - scale 채널: rest 1.0 기준 반사 `2 − s` — 좌=수축(0.85)/확장 pulse(1.12) ↔ 우=확대(1.15)/수축 pulse(0.88).
+    //   - tilt 채널 : rest 0° 기준 반사 `−a` — 좌=한쪽으로 열림 ↔ 우=반대쪽으로 열림.
+    // 반사는 rest를 고정점으로 하는 involution이라, 미러는 **어느 채널이 활성인지는 바꾸지 않고**(rest→rest 유지)
+    // 값의 방향만 뒤집는다 → 배타 XOR 불변이 보존된다. 반사 기준점 1.0/0°는 rest(항등) 값이라 디자인 토큰이
+    // 아니라 수학 상수다(새 시각 토큰 불필요 — 미러는 기존 토큰의 값을 반사할 뿐). 순수 함수라 unit test.
+
+    /// scale 배율을 rest(1.0) 기준으로 반사한다. 수축(<1) ↔ 확대(>1)를 뒤집는다. rest 1.0은 고정점.
+    nonisolated static func mirrorScale(_ s: CGFloat) -> CGFloat { 2 - s }
+
+    /// tilt 각도를 rest(0°) 기준으로 반사한다(부호 반전 = 반대 방향 열림). rest 0°는 고정점.
+    nonisolated static func mirrorAngle(_ a: Double) -> Double { -a }
+
+    /// press 유지 목표(scale, tiltX, tiltY)를 통째로 미러 반사한다. 세 채널 각각 rest 기준 반사.
+    /// rest (1.0, 0, 0)은 고정점, involution(두 번 적용하면 원상복귀), 활성 채널 수 불변(XOR 보존).
+    nonisolated static func mirrorTargets(_ t: (scale: CGFloat, tiltX: Double, tiltY: Double))
+        -> (scale: CGFloat, tiltX: Double, tiltY: Double) {
+        (mirrorScale(t.scale), mirrorAngle(t.tiltX), mirrorAngle(t.tiltY))
+    }
 
     /// scale 스타일 강도(0~1) → (수축 배율, 확대 정점 배율). 하나의 강도가 두 배율을 **함께 비례 조정**한다:
     /// 강도가 클수록 깊게 수축·크게 확장. 매핑은 **강도 0.5를 고정 앵커로 하는 piecewise 선형**이다 —
@@ -204,34 +232,42 @@ final class CursorRuntimeState: ObservableObject {
     /// - scaleIntensity: scale 스타일 수축 배율 계산용(0~1).
     /// - tiltAngle: tilt 스타일 열림 각도(도).
     /// - tiltAxis: tilt 방향(horizontal=좌우 Y / vertical=상하 X).
+    /// - mirrored: 우클릭(true)이면 결과를 좌우 미러 반사(scale는 1.0 기준, tilt는 부호 반전). 좌클릭은 false.
+    ///   미러는 활성 채널을 안 바꾸고 값 방향만 뒤집으므로 배타 XOR 불변은 좌·우 모두 성립한다.
     nonisolated static func pressHoldTargets(
         style: CursorSettings.ClickReleaseStyle,
         scaleIntensity: Double,
         tiltAngle: Double,
-        tiltAxis: CursorSettings.ClickReleaseTiltAxis
+        tiltAxis: CursorSettings.ClickReleaseTiltAxis,
+        mirrored: Bool
     ) -> (scale: CGFloat, tiltX: Double, tiltY: Double) {
+        let base: (scale: CGFloat, tiltX: Double, tiltY: Double)
         switch style {
         case .scale:
-            return (scaleTargets(intensity: scaleIntensity).press, 0, 0)
+            base = (scaleTargets(intensity: scaleIntensity).press, 0, 0)
         case .tilt:
             switch tiltAxis {
-            case .horizontal: return (1.0, 0, tiltAngle)   // 좌우 = Y축
-            case .vertical:   return (1.0, tiltAngle, 0)   // 상하 = X축
+            case .horizontal: base = (1.0, 0, tiltAngle)   // 좌우 = Y축
+            case .vertical:   base = (1.0, tiltAngle, 0)   // 상하 = X축
             }
         }
+        return mirrored ? mirrorTargets(base) : base
     }
 
     /// 누를 때(down) — 스타일·설정에 맞는 유지 변형을 걸어 **유지**한다. 세 채널을 모두 목표값으로 세팅하므로
-    /// (활성 채널만 rest에서 벗어남) 이전에 다른 스타일/방향으로 눌렸던 잔여 변형도 함께 정리된다.
+    /// (활성 채널만 rest에서 벗어남) 이전에 다른 스타일/방향/버튼으로 눌렸던 잔여 변형도 함께 정리된다.
+    /// - mirrored: 우클릭(true)이면 좌우 미러 유지(우 scale=확대>1, 우 tilt=반대방향). 좌클릭은 false.
     func beginRingPress(
         style: CursorSettings.ClickReleaseStyle,
         scaleIntensity: Double,
         tiltAngle: Double,
-        tiltAxis: CursorSettings.ClickReleaseTiltAxis
+        tiltAxis: CursorSettings.ClickReleaseTiltAxis,
+        mirrored: Bool
     ) {
         isRingPressed = true
         let target = Self.pressHoldTargets(
-            style: style, scaleIntensity: scaleIntensity, tiltAngle: tiltAngle, tiltAxis: tiltAxis
+            style: style, scaleIntensity: scaleIntensity, tiltAngle: tiltAngle,
+            tiltAxis: tiltAxis, mirrored: mirrored
         )
         // spring.drag(0.25) — 물리 적응. snap(0.1)은 너무 빨라 수축/열림 동작이 안 보인다.
         withAnimation(Tokens.Motion.drag) {
@@ -242,18 +278,23 @@ final class CursorRuntimeState: ObservableObject {
     }
 
     /// 뗄 때(up, 제자리 클릭) — 스타일에 맞게 마무리한다.
-    /// - scale: 수축 상태에서 확장 pulse(튕겨 나오듯) 후 1.0 복귀 (드래그 snap-back과 같은 패턴).
-    ///   확장 정점은 강도(scaleIntensity)로 결정 — 수축과 같은 강도라 깊게 눌린 만큼 크게 튀어나온다.
-    /// - tilt : 열려 있던 문이 0°로 **닫히며** 복귀 (press-release 대칭 — 확장 pulse 없음). 축 무관 두 채널 정리.
+    /// - scale: 유지 상태에서 pulse(튕겨 나오듯) 후 1.0 복귀 (드래그 snap-back과 같은 패턴).
+    ///   정점은 강도(scaleIntensity)로 결정 — 깊게 눌린 만큼 크게 튀어나온다. **좌=확장 pulse(>1),
+    ///   우(mirrored)=수축 pulse(<1, 1.0 기준 반사)** — 우클릭은 눌러 부풀어 오른 링이 뗄 때 수축했다 복귀.
+    /// - tilt : 열려 있던 문이 0°로 **닫히며** 복귀 (press-release 대칭 — pulse 없음). 축·미러 무관 두 채널을
+    ///   0으로 정리(닫힘 목표는 좌우 공통 rest 0°라 미러가 무의미 — 열림 방향만 미러였고 닫힘은 같다).
+    /// - mirrored: 우클릭(true)이면 scale pulse 정점을 1.0 기준 반사(확장↔수축). tilt엔 영향 없음(0으로 닫힘).
     func releaseRingPress(
         style: CursorSettings.ClickReleaseStyle,
-        scaleIntensity: Double
+        scaleIntensity: Double,
+        mirrored: Bool
     ) {
         isRingPressed = false
         switch style {
         case .scale:
-            let release = Self.scaleTargets(intensity: scaleIntensity).release
-            withAnimation(Tokens.Motion.bounce) {   // 확장 overshoot
+            let peak = Self.scaleTargets(intensity: scaleIntensity).release   // 좌: 확장 정점(>1)
+            let release = mirrored ? Self.mirrorScale(peak) : peak            // 우: 1.0 기준 반사(수축 pulse<1)
+            withAnimation(Tokens.Motion.bounce) {   // pulse overshoot (좌 확장 / 우 수축)
                 ringClickScale = release
             }
             Task { @MainActor [weak self] in
@@ -274,8 +315,8 @@ final class CursorRuntimeState: ObservableObject {
     }
 
     /// 드래그(deadband 초과) 또는 라디얼 소비 — 확장·스윙 없이 **조용히** rest로 복귀.
-    /// 스타일 무관 보편 정리라 세 채널을 모두 rest로(각각 no-op이면 그대로). 눌린 상태가 아니면
-    /// no-op이라 mouse-down 즉시 모드·중복 호출에도 안전.
+    /// 스타일·미러(좌/우) 무관 보편 정리라 세 채널을 모두 rest로(각각 no-op이면 그대로) — rest는 좌우 공통이라
+    /// 미러 인자가 필요 없다. 눌린 상태가 아니면 no-op이라 mouse-down 즉시 모드·중복 호출에도 안전.
     func cancelRingPress() {
         guard isRingPressed else { return }
         isRingPressed = false

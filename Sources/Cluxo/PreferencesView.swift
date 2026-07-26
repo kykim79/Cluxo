@@ -293,6 +293,21 @@ private struct RingTab: View {
 
                     Toggle("원근 왜곡", isOn: $settings.isPerspectiveWarping)
                     desc("드래그 방향에 따라 링이 살짝 기울어지는 입체감 효과.")
+
+                    Toggle("드래그 젤리 늘림", isOn: $settings.isVelocityStretchEnabled)
+                    desc("드래그가 빠를수록 링이 이동 방향으로 늘어나는 젤리 효과. 느리거나 멈추면 원형을 유지합니다.")
+
+                    // 강도는 켜짐 상태에서만 노출 — 꺼져 있으면 조절 대상이 없다.
+                    if settings.isVelocityStretchEnabled {
+                        HStack {
+                            Text("강도")
+                            Slider(value: $settings.velocityStretchIntensity,
+                                   in: Tokens.VelocityStretch.intensityMin...Tokens.VelocityStretch.intensityMax, step: 0.05)
+                            Text(String(format: "%.0f%%", settings.velocityStretchIntensity * 100))
+                                .monospacedDigit().frame(width: 44, alignment: .trailing)
+                        }
+                        desc("빠른 드래그에서 링이 늘어나는 정도. 약하면 은은하고, 강하면 크게 출렁입니다.")
+                    }
                 }
             }
         .padding(20)
@@ -345,6 +360,18 @@ private struct EffectsTab: View {
                 PrefSection(label: "링 효과") {
                     Toggle("글로우 효과", isOn: $settings.isGlowEnabled)
                     desc("링 주변에 부드러운 빛 번짐. 시각 무게 ↑, 멀리서도 인지 쉬움.")
+
+                    // 강도는 켜짐 상태에서만 노출 — 꺼져 있으면 조절 대상이 없다.
+                    if settings.isGlowEnabled {
+                        HStack {
+                            Text("강도")
+                            Slider(value: $settings.glowIntensity,
+                                   in: Tokens.Glow.intensityMin...Tokens.Glow.intensityMax, step: 0.05)
+                            Text(String(format: "%.0f%%", settings.glowIntensity * 100))
+                                .monospacedDigit().frame(width: 44, alignment: .trailing)
+                        }
+                        desc("글로우가 링 주위로 번지는 세기. 약하면 은은하고, 강하면 또렷하게 빛납니다.")
+                    }
 
                     Toggle("정지 시 펄스 강조", isOn: $settings.isIdlePulseEnabled)
                     desc("1.5초 멈추면 1회 확장 표시. \"여기 보세요\" 자연스러운 강조.")

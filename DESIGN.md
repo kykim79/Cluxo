@@ -370,7 +370,13 @@ stroke 색은 `CursorSettings.effectiveDrawingColor` (**`drawingColor` — 링 �
 - **`scale` (기본):** 누를 때 링이 **수축**해 유지 → 뗄 때 **확장 pulse**로 튕겨 나온 뒤 복귀. 배율은 `CursorRuntimeState.ringClickScale`에 실린다 — 기존 클릭 pulse·드래그 snap-back과 **같은 채널**이라 별도 링이 생기지 않는다. 수축 깊이·확대 정점은 **강도(`clickReleaseScaleIntensity`, 0~1)로 조절**(아래 강도 절).
 - **`tilt` (기울임):** 누를 때 링이 **기울어 열려** 유지 → 뗄 때 0°로 **닫히며** 복귀 (여닫이 문). **방향은 `clickReleaseTiltAxis`로 택일**: 좌우(Y축, `ringClickTiltY` 채널) / 상하(X축, `ringClickTiltX` 채널). 열림 **각도는 `clickReleaseTiltAngle`로 조절**하며 `RingTilt`로 렌더된다. **각도 토큰은 `tilt.pressSwing`(기본) + `pressSwingMin/Max`(범위)(아래 Tilt 절)** — 여닫이 각도는 warp과 같은 rotation3DEffect 각도 vocabulary라 `Tokens.Tilt`에 산다(perspective·activationEpsilon 공유). ClickPress에는 scale 채널 값만 둔다.
 
-**배타는 값으로 보장** — 순수함수 `CursorRuntimeState.pressHoldTargets(style:scaleIntensity:tiltAngle:tiltAxis:)`가 유지 목표 `(scale, tiltX, tiltY)`를 반환하되 **정확히 한 채널만 rest에서 벗어난다**(`.scale` → `(press, 0, 0)`, `.tilt`+좌우 → `(1.0, 0, angle)`, `.tilt`+상하 → `(1.0, angle, 0)`). `beginRingPress`가 매 press에 세 채널을 모두 세팅하므로 이전 스타일·방향의 잔여 변형도 자동 정리된다.
+**배타는 값으로 보장** — 순수함수 `CursorRuntimeState.pressHoldTargets(style:scaleIntensity:tiltAngle:tiltAxis:mirrored:)`가 유지 목표 `(scale, tiltX, tiltY)`를 반환하되 **정확히 한 채널만 rest에서 벗어난다**(`.scale` → `(press, 0, 0)`, `.tilt`+좌우 → `(1.0, 0, angle)`, `.tilt`+상하 → `(1.0, angle, 0)`). `beginRingPress`가 매 press에 세 채널을 모두 세팅하므로 이전 스타일·방향의 잔여 변형도 자동 정리된다.
+
+**좌우 버튼 = 미러 (좌=정방향, 우=반사).** press-release는 좌클릭뿐 아니라 **우클릭에도 적용**된다 (2026-07-26). 설정(스타일·강도·각도·방향)은 좌우 **공유**하고 **미러 변환만** 다르다 — 좌·우는 같은 표현을 쓰되 방향만 반대다. 미러는 각 채널을 **rest 기준으로 반사**한다:
+- **scale** — rest `1.0` 기준 `2 − s` : 좌=수축(0.85)→확장 pulse(1.12) ↔ 우=**확대**(1.15)→**수축 pulse**(0.88). 우클릭은 누를 때 링이 부풀어 오르고 뗄 때 쏙 들어갔다 복귀한다.
+- **tilt** — rest `0°` 기준 `−a` : 좌=한쪽으로 열림 ↔ 우=**반대쪽**으로 열림. 축(좌우 Y / 상하 X)은 동일하고 **부호만 반전**한다. 닫힘 목표는 좌우 공통 `0°`라 미러가 무의미.
+
+순수함수 `mirrorScale(s)=2−s` / `mirrorAngle(a)=−a` / `mirrorTargets`가 반사를 담당하고, `pressHoldTargets(…, mirrored:)`·`releaseRingPress(…, mirrored:)`가 우클릭이면 `true`로 라우팅한다(좌클릭 `false`). **반사 기준점 `1.0`(scale)·`0°`(tilt)은 rest = 항등(identity) 값이라 디자인 수치가 아니라 수학 상수다** — 미러가 만드는 실제 값(1.15·0.88·−45° 등)은 전부 기존 토큰(`pressScale*`/`releaseScale*`/`pressSwing*`)의 반사이므로 **새 토큰이 없다**. 이 값들을 별도 토큰으로 승격하면 "같은 값의 두 출처"가 되어 오히려 정합이 깨진다. 반사는 rest를 고정점으로 하는 **involution**이라(`2−s=1 ⟺ s=1`, `−a=0 ⟺ a=0`) 어느 채널이 활성인지는 바꾸지 않고 값 방향만 뒤집는다 → **배타 XOR 불변이 좌·우 모두 성립한다**. 기본 즉시 모드의 우클릭 파동(색 구분 `isRight` → 오렌지/ringColor)은 press-release와 무관하게 **무변경**이다.
 
 | Token | Value | 용도 |
 |---|---|---|
@@ -409,6 +415,60 @@ stroke 색은 `CursorSettings.effectiveDrawingColor` (**`drawingColor` — 링 �
 **모션은 재사용** — 수축 `spring.drag`(물리 이벤트, 0.25s: `spring.snap` 0.1s은 너무 빨라 수축이 안 보인다), 확장 `spring.bounce`→복귀 `spring.return`(드래그 snap-back과 동일한 pop 패턴), 취소 `ease.medium`(상태 전이의 조용한 복귀). "Spring=물리 / ease=페이드" 분리를 지키므로 새 모션 토큰이 없다.
 
 **Rule — 기본 강도(0.5)의 확대 정점과 `endDrag` snap-back은 값이 같다(1.12).** 이 앵커는 이제 명시 토큰 `clickPress.releaseScaleAnchor`(1.12)로 승격됐다(piecewise seam). 확대 정점 자체는 **강도 t의 함수**(`scaleTargets(t).release`, 범위 1.06~1.30)지만, 앵커는 **기본 강도에서 성립한다**: `scaleTargets(0.5).release == releaseScaleAnchor == 1.12`가 `endDrag`의 링 확장 정점 리터럴(1.12)과 일치한다 — 둘 다 "손을 놓으면 링이 잠깐 확장한다"는 같은 물리 피드백이라 이상적으로는 단일 출처다(`test_defaultIntensityMatchesLegacyValues`가 이 1.12를 코드로 고정). 진짜 단일 출처화를 지금 안 하는 이유는 강도 도입 전과 같다: (a) 확대 정점의 집은 click-press 전용 `ClickPress` 네임스페이스라 드래그 코드가 이를 참조하면 `dragDeadband`(2026-07-26)가 없앤 것과 **반대 방향의 네임스페이스 leak**이 생기고, 게다가 이제 그 값은 상수가 아니라 강도로 움직이는 함수라 드래그가 참조하기엔 더 부적절하다, (b) `endDrag`는 자기 스프링도 아직 리터럴(`spring(0.15,0.6)`=`spring.bounce`, `spring(0.5,0.4)`≈`spring.return`)이라 스칼라 하나만 토큰화하면 함수가 반쪽만 토큰화된다. 그래서 지금은 값 일치를 토큰 주석·이 Rule에 명시만 하고, 진짜 단일 출처화는 endDrag 전체를 토큰화하는 별도 부채 정리(중립 "링 release-expand" vocabulary)로 미룬다. 기본 강도의 확대 정점 또는 endDrag 한쪽을 튜닝하면 다른 쪽도 함께 봐야 한다.
+
+## Glow (커서 링 빛 번짐)
+
+`isGlowEnabled` ON일 때 커서 링 주위에 깔리는 **3겹 `.shadow` glow**. 안쪽(불투명·좁음)에서 바깥(옅음·넓음)으로 갈수록 opacity는 낮아지고 radius는 커진다 — 코어에서 발광이 퍼지는 느낌. (2026-07-26까지 이 값들은 `OverlayContentView`의 shadow 모디파이어에 리터럴로 박혀 있었다 — 강도 조절 도입과 함께 `Tokens.Glow`로 승격.)
+
+```
+layer:   inner ───── mid ───── outer
+opacity: 0.9         0.5        0.2   (× 강도 × 링불투명도 × glowMultiplier, 1로 clamp)
+radius:  ×0.9        ×2.2       ×4.0  (× glowBase × glowMultiplier — 강도 무관)
+```
+
+- **glowBase** = `링 선두께 × widthFactor + widthBase` — 3겹 반경 공통 배수.
+- **glowMultiplier** = 동적 배율(idle 시 강해짐 1.7 · 드래그 speed boost 최대 +1.5, #14). 불투명도·반경 둘 다에 곱해진다.
+- **사용자 강도**(`glowIntensity`) = baseline **불투명도에만** 곱한다. 반경은 강도 무관(퍼짐은 glowMultiplier 몫).
+
+| Token | 값 | 용도 |
+|---|---|---|
+| `glow.widthFactor` | 0.8 | glowBase = 링 선두께 × 0.8 + widthBase 의 계수 |
+| `glow.widthBase` | 4 | glowBase 상수항 |
+| `glow.opacityInner` | 0.9 | inner 겹 불투명도 계수 — **강도가 곱해지는 baseline** |
+| `glow.opacityMid` | 0.5 | mid 겹 |
+| `glow.opacityOuter` | 0.2 | outer 겹 |
+| `glow.radiusInner` | 0.9 | inner 겹 반경 배율(glowBase 배수, 강도 무관) |
+| `glow.radiusMid` | 2.2 | mid 겹 |
+| `glow.radiusOuter` | 4.0 | outer 겹 |
+| `glow.intensityDefault` | 1.0 | 강도 슬라이더 기본 — 계수에 1.0 곱해 **강도 도입 이전과 픽셀 동일** |
+| `glow.intensityMin` | 0.3 | 하한 — "은은하지만 분명히 있는" glow |
+| `glow.intensityMax` | 2.0 | 상한 — mid/outer 겹이 뚜렷이 진해지는 강한 glow (inner는 강도 ~1.1에서 1.0으로 saturate하나 넓은 두 겹이 세기 인지를 이어감) |
+
+**Rule — 강도는 baseline 불투명도에만, glowMultiplier는 그 위에.** `최종 = baseline(계수×강도) × glowMultiplier` 구조로 사용자 강도와 idle/속도 동적 배율을 곱셈 분리해, 강도를 바꿔도 idle 펄스·speed glow의 상대적 강화가 그대로 살아 있게 한다. 강도를 반경까지 확장하면 idle 배율이 담당하는 *퍼짐(reach)*과 뒤섞이므로 강도는 *세기(밝기)*에 한정한다. 매핑은 순수함수 `CursorRingView.glowLayerOpacity(...)`로 분리해 unit test(기본값 1.0에서 legacy 식과 전수 비교).
+
+## Velocity Stretch (드래그 젤리 늘림, #16)
+
+드래그 중 커서 링이 이동 방향으로 늘어나는 "젤리 stretch"(`isVelocityStretchEnabled` ON일 때). **속도에 완전 비례**한다 — 속도 0(정지·미세 이동·클릭)이면 편차 0으로 **원을 유지**하고, 빠를수록 x는 늘고 y는 줄어 이동 방향 타원이 된다.
+
+**baseline을 두지 않는 이유:** 이전엔 `isDragging`이 켜지기만 하면(트랙패드 클릭의 미세 이동 포함) 속도 0에도 baseline 타원(x=1.05 / y=0.95)이 걸려 "마우스를 고정하고 클릭해도 가끔 왜곡"이 보였다(2026-07-26 클릭 왜곡 버그). 속도 완전 비례화로 baseline을 제거해 근본 해결했다 — **최대 stretch(정점)는 그대로 보존**한다.
+
+```
+velocityRatio = min(1, dragVelocity / 1000)      ← #14 Speed Glow와 단일 변수 공유
+x = 1.0 + xDeviation × velocityRatio × 강도       (속도0/강도0 = 1.0=원, 강도1·속도1 = 1.5)
+y = 1.0 − yDeviation × velocityRatio × 강도       (속도0/강도0 = 1.0=원, 강도1·속도1 = 0.7)
+```
+
+| Token | 값 | 용도 |
+|---|---|---|
+| `velocityStretch.xDeviation` | 0.50 | 강도1·속도1에서 x=1.5 — 속도 비례화 이전 max(1.05+0.45)와 **픽셀 동일** |
+| `velocityStretch.yDeviation` | 0.30 | 강도1·속도1에서 y=0.7 — 이전 max(0.95−0.25)와 **픽셀 동일** |
+| `velocityStretch.intensityDefault` | 1.0 | 강도 슬라이더 기본 — max stretch가 현행과 픽셀 동일한 앵커(회귀 없음) |
+| `velocityStretch.intensityMin` | 0.0 | 하한 — 편차 소멸(드래그해도 원). glow(0.3)와 달리 0 허용 — "편차 0=원"이 연속적으로 의미 있다(완전 off는 토글이 담당하나 강도 0도 원까지 연속) |
+| `velocityStretch.intensityMax` | 2.0 | 상한 — 편차 2배 과장(강도1·속도1에서 x=2.0 / y=0.4, y는 양수 유지). glow `intensityMax`와 상한 스케일 정렬 |
+
+**Rule — 정규화 분모(1000)는 #14 Speed Glow와 단일 변수를 공유한다.** `velocityRatio = dragVelocity / 1000`은 `CursorRingView.body`에서 **한 번** 계산돼 speed glow(`speedBoost`)와 velocity stretch **둘 다에** 전달된다. 코드상 리터럴이 한 곳(`body`)이라 두 효과의 "빠름" 기준이 갈라질 수 없다 — 이것이 아직 별도 토큰으로 승격하지 않은 근거다(단일 출처가 이미 물리적으로 보장). Speed Glow 전체(부스트 `1.5` 등도 미토큰화)를 정리하는 별도 부채 작업에서 이 분모를 중립 vocabulary로 함께 승격한다.
+
+**강도·토글:** 사용자 강도(`velocityStretchIntensity`)는 최대 편차에 곱해진다(강도 0=원, 기본 1.0=현행 픽셀 동일, 2.0=2배 과장). 토글 OFF면 속도 무관 항상 원. 매핑은 순수함수 `CursorRingView.velocityStretch(...)`로 분리해 unit test(속도0=원 · 기본강도·max속도=legacy max 픽셀 동일을 코드로 고정).
 
 ## Motion
 
@@ -577,4 +637,7 @@ radial menu 등 사용자 액션의 알림은 단일 포맷:
 | 2026-07-26 | "버튼 뗄 때" 표현에 **좌우 여닫이 틸트** 추가 + `ClickReleaseStyle` 배타 스타일 (`tilt.pressSwing` 30°) | 3회차의 커서 링 축소·확대(scale) 외에 **대안 표현**으로 좌우 여닫이(Y축 회전)를 더하고, 두 표현을 `CursorSettings.ClickReleaseStyle`(scale/tilt) enum으로 **배타 택일**하게 했다. 누를 때 링이 문처럼 Y축으로 열려 유지 → 뗄 때 닫힘. **축 처리:** 기존 tilt(warp/click)는 X축(`(1,0,0)`)인데 여닫이는 Y축(`(0,1,0)`)이라 별개 채널이 필요했다. `RingTilt`에 `axis` 파라미터(비-animatable)를 더하고 `CursorRingView`에 **두 개의 독립 RingTilt 모디파이어**(X축 warp+click / Y축 pressSwing)를 건다 — 각각 epsilon 게이팅되므로 둘 다 rest면 `rotation3DEffect`가 하나도 안 걸려 **고스트 잔상 완화가 유지**되고(2026-07-12 결정 불변), 한 축만 활성이면 그 축만 3D 승격, 겹치면 합성. 단일 `AnimatablePair` 모디파이어 대신 두 모디파이어인 이유: X 경로(warp/click)를 문자 그대로 안 건드려 회귀 위험 0. **배타는 값으로 보장:** 순수함수 `pressHoldTargets(style:)`가 `.scale`→`(0.85, 0°)` / `.tilt`→`(1.0, 30°)`로 **정확히 한 채널만** rest에서 벗어나게 반환(`beginRingPress`가 매 press에 두 채널 세팅 → 이전 스타일 잔여 자동 정리). **모션:** 열림/닫힘은 `spring.drag` **대칭**(scale의 확장 pulse `spring.bounce`+`spring.return`과 달리 overshoot 없음 — 문은 튕겨 열리지 않는다), 취소 `ease.medium` — 전부 기존 재사용, **새 모션 토큰 0**. **토큰 배치 판단(guardian):** 여닫이 각도(30°)는 처음 `ClickPress.tiltDegrees`로 제안됐으나 **`Tokens.Tilt.pressSwing`으로 이동**했다 — (1) rotation3DEffect 각도라 warp/click/doubleClick과 같은 vocabulary, (2) 렌더 시 `Tilt.perspective`·`Tilt.activationEpsilon`을 X축과 **공유**하므로 그 옆에 있어야 결합이 드러난다, (3) 값의 근거("warp보다 얕고 click보다 깊은")가 Tilt 형제와의 상대 비교, (4) 이 코드베이스는 토큰을 feature가 아니라 visual dimension으로 묶는다. `pressScale`/`releaseScale`은 scale 채널 값이라 `ClickPress`에 잔류. 값 30°는 doubleClick(28)보다 살짝 깊고 warp(32)보다 얕은 "확실히 열린 문"으로 비준 |
 | 2026-07-26 | "버튼 뗄 때" scale·tilt에 **강도/각도/방향 조절** 추가 — 고정 스칼라를 "기본값 + 범위"로 재구성 (`ClickPress` 스칼라 2개 → 범위 5개, `Tilt.pressSwingMin/Max` 추가) | 4회차의 고정 배율(scale)·고정 각도(tilt)를 설정으로 뺐다. scale=**강도** 1개(수축 깊이+확대 정점을 함께 비례 조정), tilt=**각도** 1개 + **방향**(좌우 Y축 / 상하 X축) 2택. UI 라벨 "좌우 여닫이"→"기울임"(enum case `tilt`는 코드 호환 유지). **토큰 범위 재구성(guardian 비준):** 스칼라 `pressScale`(0.85)/`releaseScale`(1.12)를 **제거**하고 `pressScaleMin/Max`(0.75/0.95)·`releaseScaleMin/Max`(1.06/1.18)·`scaleIntensityDefault`(0.5)로 대체. endpoint를 **대칭 배치**(press ±0.10 / release ±0.06)해 **강도 0.5가 정확히 legacy 중점**(수축 0.85 / 확대 1.12)이 되게 했다 — 슬라이더를 안 건드리면 4회차와 픽셀 동일. 순수함수 `scaleTargets(intensity:)`가 하나의 강도로 두 채널을 선형 보간하고(강도 clamp), `test_defaultIntensityMatchesLegacyValues`가 0.5→0.85/1.12를 코드로 고정한다. `Tilt.pressSwing`(30°)은 **기본값 역할로 재해석**하고 `pressSwingMin`(10°)/`pressSwingMax`(45°) 범위를 추가 — 각도는 여전히 Tilt vocabulary라 같은 집에 산다(perspective·activationEpsilon 공유). 45°가 warp(32°)를 넘을 수 있으나 press는 별개 채널이라 무방. **방향 배타:** `pressHoldTargets`가 `(scale, tiltX, tiltY)` 세 채널 중 **정확히 하나만** rest 이탈(scale / tiltY(좌우) / tiltX(상하)) — 상하 press는 X축이라 기존 젤리 X 채널과 lifecycle(일시 vs 유지)·구동(`.animation` vs `withAnimation`)이 달라 **별개 채널 `ringClickTiltX` + 별개 모디파이어**로 뒀다(좌우 Y와 대칭). **releaseScale 앵커 재서술:** 스칼라 `releaseScale`이 사라져 "releaseScale == endDrag 1.12" Rule의 앵커가 없어졌으나, 관계는 **기본 강도에서 성립**(`scaleTargets(0.5).release == 1.12`)하도록 Rule을 재서술 — 확대 정점이 이제 강도의 함수라 endDrag가 참조하기엔 더 부적절해져 별도 상수 유지 근거가 강화됐다. **하드코딩 감사:** 각도 슬라이더 `in:`은 `Tokens.Tilt.pressSwingMin...Max`(토큰), 강도 슬라이더 `in: 0...1`은 정규화 %라 시각 치수가 아니어서 리터럴 정당. 신규 R·B·A 0건. **새 모션 토큰 0**(전부 재사용). scale↔tilt 배타·색 규칙은 3·4회차 결정 그대로 |
 | 2026-07-26 | "버튼 뗄 때" **조절 범위 확대**(기울임 90° / 강도 0.5 앵커 piecewise) + **기본 ON** + 6회차 dead token 제거 | 5회차 슬라이더의 조절 범위를 넓혔다. **(1) 기울임 각도:** 상한 `pressSwingMax` 45°→**90°**(링이 완전히 옆으로 서는 "활짝 열린 문"), 기본 `pressSwing` 30°→**45°**(min 10° 유지). 45°/90°가 warp(32°)를 넘지만 press는 별개 X/Y 채널이라 무방(4·5회차 계승). **(2) 강도(scale):** 슬라이더 최대에서 더 깊은 수축(강도 1 → 0.60)·더 큰 확대(강도 1 → 1.30). 단 **기본값(강도 0.5)은 legacy(0.85/1.12) 불변** — 범위를 넓히면 5회차의 선형 매핑은 중점이 legacy에서 벗어나므로, 매핑을 **강도 0.5 고정 앵커 piecewise 선형**으로 재설계했다. `ClickPress` 스칼라 2점(Min/Max)→**3점**: `pressScaleMin`(0.60)/`Anchor`(0.85)/`Max`(0.95), `releaseScaleMin`(1.06)/`Anchor`(1.12)/`Max`(1.30). `scaleTargets(intensity:)`가 `[0,0.5]`·`[0.5,1]` 두 구간을 각각 보간하고 앵커=seam=강도 0.5를 legacy에 고정한다(`test_defaultIntensityMatchesLegacyValues`가 0.85/1.12 코드 고정). **naming = 값 순서(guardian 비준):** `Min`/`Max`를 값 크기로 붙여 press/release 모두 `Min<Anchor<Max`(형제 `pressSwingMin/Max` 관례). 강도 순서로 명명하면 press에서 Min(0.95)>Max(0.60) 숫자 역전이 생겨 버그처럼 읽히므로 value-ordering 유지 — 상수명 스왑 없음. **앵커=legacy 승격:** 5회차엔 확대 정점 앵커(1.12)가 스칼라였다가 사라졌었는데, 이제 명시 토큰 `releaseScaleAnchor`(1.12)로 다시 승격돼 endDrag 1.12 관계 Rule의 앵커를 코드가 갖는다. **(3) `clickEffectOnRelease` 기본값 false→true(사용자 결정):** "버튼 뗄 때 표시"가 신규 설치 시 기본 ON. @Persisted default라 기존 사용자(저장값 있음)는 그대로 유지되고 신규 설치·미설정만 ON — 강제 ON 아님. 시각 수치 아닌 동작 기본값이라 토큰 무관. **(4) 6회차 dead token 제거:** 6회차 기본 클릭 틸트(`triggerClickPulse` 젤리 X축) 제거로 사용처 0건 dead가 된 `Tilt.click`(18°)·`Tilt.doubleClick`(28°)을 제거(grep 0건 재확인). `totalTilt = warp + click` 서술을 `totalTilt = warp`로, DesignTokens/DESIGN.md Tilt 표·doc 동기화. **새 모션 토큰 0**(piecewise는 값 매핑). 신규 R·B·A 0건(변경분 감사) |
+| 2026-07-26 | "버튼 뗄 때" press-release를 **우클릭에도 확장 — 좌우 미러** (좌=정방향, 우=반사, **새 토큰 0**) | 지금까지 좌클릭 전용이던 press-release(scale/tilt)를 우클릭에도 적용하되 좌우 **미러**로 구분한다. 설정(스타일·강도·각도·방향)은 좌우 **공유**하고 미러 변환만 다르다. **미러 = rest 기준 반사:** scale은 rest 1.0 기준 `2−s`(좌 수축 0.85/확장 1.12 ↔ 우 확대 1.15/수축 0.88), tilt은 rest 0° 기준 `−a`(좌↔우 반대 방향 열림, 축 동일, 닫힘은 좌우 공통 0°). 순수함수 `mirrorScale`/`mirrorAngle`/`mirrorTargets` + `pressHoldTargets(…, mirrored:)`·`releaseRingPress(…, mirrored:)`(우=`true`). **새 토큰 0 판정(guardian 확인):** 반사 기준점 `1.0`(scale)·`0°`(tilt)은 rest = **항등(identity) 값**이라 디자인 수치(색·간격·모션·거리)가 아니라 수학 상수다 — `2−s`의 2도 반사식(`1+(1−s)`)의 결과이지 튜닝 가능한 시각 파라미터가 아니다. 미러가 만드는 실제 값(1.15·0.88·−45° 등)은 전부 기존 토큰(`pressScale*`/`releaseScale*`/`pressSwing*`)의 반사라 별도 승격하면 "같은 값의 두 출처"가 되어 정합이 깨진다 → **토큰 추가 없음**(`DesignTokens.swift` 무변경, 이 결정으로 **DESIGN.md 2곳만** 동기화: ClickPress 미러 원리 서술 + 이 로그). **XOR 불변 좌·우 성립:** 반사는 rest를 고정점으로 하는 involution이라(`2−s=1⟺s=1`, `−a=0⟺a=0`) 어느 채널이 활성인지는 안 바꾸고 값 방향만 뒤집는다 → 좌·우 모두 정확히 한 채널만 rest 이탈(`test_mirrorPreservesExclusiveChannel`이 스타일×축×강도×각도 전수 XOR + 두 틸트축 동시금지를 코드 고정). **재사용 모션:** `spring.drag`(수축·열림·닫힘)·`spring.bounce`+`spring.return`(scale pulse)·`ease.medium`(취소)·`interaction.dragDeadband`(우클릭 제자리/드래그 판정) — 전부 좌클릭이 쓰던 값, 새 모션 토큰 0. **미러 방식의 시각 일관성:** 좌우가 같은 설정·같은 표현 vocabulary를 공유하고 변환(반사)만 다른 구조라, 좌우를 별도 값으로 튜닝할 여지를 원천 차단한다 — 한 곳을 조정하면 반대편이 수학적으로 따라오므로 갈라질 수 없다. 색 규칙 무관(press 매체가 커서 링 하나, 방향만 반전). 기본 즉시 모드의 우클릭 파동(`isRight` 색 구분·`triggerClickPulse`)은 무변경 |
+| 2026-07-26 | glow 렌더 리터럴을 `Tokens.Glow`로 승격 + **글로우 강도 조절** 도입 (`glow.*` 표 신설) | 커서 링 3겹 shadow glow의 불투명도 계수(0.9/0.5/0.2)·반경 배율(0.9/2.2/4.0)·glowBase 식(선두께×0.8+4)이 `OverlayContentView` shadow 모디파이어에 **전부 리터럴**로 박혀 있었다(토큰 없음, DESIGN.md에도 glow 표 부재). 강도 슬라이더를 붙이며 이 값들을 `Tokens.Glow`로 승격하고(**값 그대로 — 픽셀 동일**) DESIGN.md에 Glow 표를 신설. **강도(`glowIntensity`, 기본 1.0, 범위 0.3~2.0)는 baseline 불투명도에만 곱하고 반경은 안 건드린다** — 강도는 glow의 *세기(밝기)*, 반경은 idle 배율(`glowMultiplier`)이 담당하는 *퍼짐(reach)*으로 분리. 구조 `최종 = baseline(계수×강도) × glowMultiplier`라 강도를 바꿔도 idle 펄스·speed glow(#14)의 상대 강화가 유지된다. speedBoost도 glowM에 포함된 동적 성분이라 강도와 함께 스케일된다. **기본값 1.0 = 픽셀 동일 앵커**(계수에 1.0 곱): 순수함수 `CursorRingView.glowLayerOpacity`가 강도 1.0에서 legacy 식 `min(1, 계수×링불투명도×glowM)`과 전수 비교로 항등(`test_defaultIntensity_matchesLegacyFormula`, 1e-12 이내). 상한 2.0에서 inner 겹은 강도 ~1.1에 saturate하나 넓은 mid/outer 겹이 세기 인지를 이어간다(실기기 육안 튜닝 여지). glow 계산은 static 순수함수로 분리(View는 호출만), 새 모션 토큰 0 |
+| 2026-07-26 | **클릭 왜곡 제거** — velocity stretch 속도 완전 비례화(baseline 제거) + 젤리 토글·강도 (`Tokens.VelocityStretch` 신설) | "마우스를 고정하고 클릭해도 커서 링이 가끔 타원으로 왜곡"되던 버그. 원인은 velocity stretch가 `isDragging`만 켜지면(트랙패드 클릭의 미세 이동 포함) 속도 0에도 baseline 타원(x=1.05/y=0.95)을 걸었던 것. **속도 완전 비례화**로 baseline을 제거 — 속도 0이면 (1.0,1.0)=원, 빠를수록 타원. **max stretch(정점)는 보존**: 신 계수 `x=1.0+0.50·r` / `y=1.0−0.30·r`는 r=1에서 (1.5, 0.7)로 이전 max(1.05+0.45 / 0.95−0.25)와 **픽셀 동일** — baseline만 제거하고 정점은 유지(회귀 없음). 하드코딩 리터럴(1.05/0.45/0.95/0.25 → xDeviation 0.50 / yDeviation 0.30)을 `Tokens.VelocityStretch`로 승격 — 이전엔 DESIGN.md에 velocity stretch 토큰 표가 아예 없었다(신설). **젤리 토글·강도 노출:** `isVelocityStretchEnabled`(기본 ON=현행)·`velocityStretchIntensity`(기본 1.0=픽셀 동일 앵커, 범위 0.0~2.0, 강도 0=원, 2.0=2배 과장). 강도 min이 0.0인 건 glow(0.3)와 달리 "편차 0=원"이 연속적으로 의미 있어서다(완전 off는 토글, 강도 0도 원까지 연속). **deadband 미적용:** `isDragging`을 늦추면 트레일·각도 라벨 등 다른 드래그 효과 시작도 함께 늦어지고, baseline 제거만으로 왜곡이 완전 해결되므로 `MouseEventMonitor`는 무변경. **정규화 분모 1000은 미토큰화 유지** — #14 Speed Glow와 `body`에서 단일 변수(`velocityRatio`)를 공유해 코드상 한 리터럴이라 갈라질 수 없다(토큰화는 Speed Glow 전체 부채 정리로 이월, 위 Velocity Stretch Rule 참조). 매핑은 순수함수 `velocityStretch`(unit test로 속도0=원·기본강도max=legacy 픽셀 동일 고정). 새 모션 토큰 0. 신규 R·B·A 0건 |
 | 2026-07-13 | 라디얼 라이브 프리뷰 (z-order + idle 억제) | 라디얼은 커서 효과 설정을 바꾸는 UI인데 결과가 안 보였다. 두 원인: (1) **z-order** — ZStack에서 메뉴가 효과들보다 뒤에 그려져 덮었다. wedge 배경이 검정 0.85(가독성 개선으로 0.65→0.85 올린 직후라 더 심해짐)여서 밑에 깔린 링·좌표·트레일이 15%만 통과해 사실상 안 보였다. 메뉴를 가리지 않는 것만 위로 올린다(`radialPreviewZ`) — 링·좌표·트레일은 올리고, 돋보기(불투명 패널)·스포트라이트(전체 dim)·각도 라벨(드래그 전용)은 그대로. (2) **idle** — 항목을 고르려 커서를 멈추면 idle이 발동해 링이 페이드/글로우 과장/펄스까지 튀었다. 메뉴 중 idle 억제 + 열리는 순간 잔여 상태 청소 + 닫힘 구독으로 타이머 재개 |

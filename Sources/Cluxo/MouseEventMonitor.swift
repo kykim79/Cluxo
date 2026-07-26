@@ -22,6 +22,16 @@ class MouseEventMonitor {
     /// press가 파동 없이 끝날 때 — deadband 초과 드래그(취소) 또는 라디얼이 클릭을 소비. 인디케이터 정리용.
     var onLeftPressCancel: (() -> Void)?
     var onRightClick: ((CGPoint) -> Void)?
+    /// 우클릭 mouse-up 클릭 효과 모드 — 누름 시작(down) 알림. 좌클릭 onLeftPressBegin의 우클릭 대칭.
+    /// down에서 발화(release 모드 + 비그리기 + 비라디얼일 때만), up의 릴리스 또는 드래그 취소로 종료된다.
+    var onRightPressBegin: ((CGPoint) -> Void)?   // 우클릭 press 시작 위치 (Quartz 좌표)
+    /// 우클릭을 제자리로 뗌 — 좌우 미러 press-release 릴리스(확장↔수축 반사 pulse / 반대방향 닫힘).
+    /// 좌클릭은 release를 onLeftClick으로 재사용하지만, onRightClick은 **즉시 파동 전용**이고 onLeftClick 같은
+    /// 모달 가드(라디얼/그리기 early-return)가 없어, 그리기/라디얼 fallback의 즉시 파동과 릴리스를 섞으면
+    /// releaseRingPress가 오발화된다 → 우클릭 릴리스는 **별도 콜백**으로 분리한다.
+    var onRightPressRelease: ((CGPoint) -> Void)?
+    /// 우클릭 press가 릴리스 없이 끝날 때 — deadband 초과 드래그(취소) 또는 라디얼 소비. 링 복귀용.
+    var onRightPressCancel: (() -> Void)?
     var onMiddleClick: ((CGPoint) -> Void)?       // 휠 클릭 (button 2)
     var onShake: ((CGPoint) -> Void)?
     var onScroll: ((CGPoint, Bool, Bool, CGFloat) -> Void)? // (position, isPositive, isVertical, magnitude)
@@ -77,6 +87,12 @@ class MouseEventMonitor {
     private var leftPressStart: CGPoint = .zero
     private var leftPressWasDouble = false
 
+    // 우클릭 mouse-up 클릭 효과 — 좌클릭(leftPress*)의 대칭. down에서 press를 기록해뒀다가
+    // rightMouseUp에서 드래그 여부(down↔up 이동거리)로 릴리스/취소를 판정한다.
+    // (더블 우클릭은 이 앱에서 시각 구분이 없어 isDouble을 추적하지 않는다 — onRightClick도 무-double.)
+    private var rightPressPending = false
+    private var rightPressStart: CGPoint = .zero
+
     /// 클릭이냐 드래그냐 — press(down)와 release(up) 좌표의 이동거리가 deadband 이하면 클릭(true),
     /// 초과면 드래그(false). mouse-up 클릭 효과 모드에서 제자리 클릭만 강조하고 드래그는 생략하기 위한 판정.
     /// 두 점은 같은 좌표계여야 한다(호출부는 Quartz `event.location`를 그대로 넘긴다) — 거리만 쓰므로 원점 무관.
@@ -119,6 +135,7 @@ class MouseEventMonitor {
             .leftMouseDown,
             .leftMouseUp,
             .rightMouseDown,
+            .rightMouseUp,         // 우클릭 press-release(mouse-up 모드) — down↔up 이동으로 제자리/드래그 판정
             .otherMouseDown,       // 휠 클릭(button 2) 및 나머지
             .leftMouseDragged,
             .rightMouseDragged,    // 오른쪽 버튼 드래그 — 링이 따라가도록 위치 추적
@@ -307,7 +324,38 @@ class MouseEventMonitor {
                     }
 
                 case .rightMouseDown:
-                    DispatchQueue.main.async { m.onRightClick?(loc) }
+                    // mouse-up 클릭 효과 모드 + 비그리기·비라디얼일 때만 우클릭 press를 기록(좌우 미러 press-release).
+                    // 그 외(기본 즉시 모드 / 그리기 / 라디얼)는 기존대로 즉시 파동(onRightClick) — 무변경.
+                    // 좌클릭 leftMouseDown 분기의 대칭이되, 우클릭은 라디얼 grab·long-press 대상이 아니라 더 단순하다.
+                    if m.clickEffectOnRelease && !m.isDrawingModeActive && !m.shouldConsumeLeftClick {
+                        m.rightPressPending = true
+                        m.rightPressStart = loc
+                        // 커서 링 미러 수축/열림 시작 — 뗄 때 제자리면 미러 pulse, 드래그면 조용히 복귀.
+                        DispatchQueue.main.async { m.onRightPressBegin?(loc) }
+                    } else {
+                        DispatchQueue.main.async { m.onRightClick?(loc) }
+                    }
+
+                case .rightMouseUp:
+                    // 우클릭 press-release — down에서 미뤄둔 우클릭을 여기서 판정해 발화한다.
+                    // 제자리(deadband 이하)면 미러 릴리스, 드래그면 취소(순수 우클릭만 강조). 좌클릭 leftMouseUp의 대칭.
+                    // radial 활성 시엔 cancel(메뉴가 클릭 소비) — pressUpOutcome이 좌클릭과 같은 규칙으로 판정.
+                    if m.rightPressPending {
+                        m.rightPressPending = false
+                        let stationary = MouseEventMonitor.isStationaryClick(
+                            from: m.rightPressStart, to: loc, deadband: Tokens.Interaction.dragDeadband)
+                        switch MouseEventMonitor.pressUpOutcome(pending: true, stationary: stationary,
+                                                               radialActive: m.shouldConsumeLeftClick) {
+                        case .ripple:
+                            // 제자리 우클릭 — onRightPressRelease 핸들러가 미러 릴리스로 이어받는다.
+                            DispatchQueue.main.async { m.onRightPressRelease?(loc) }
+                        case .cancel:
+                            // 드래그였거나 라디얼이 클릭을 소비 — 미러 pulse 없이 링 변형만 복귀.
+                            DispatchQueue.main.async { m.onRightPressCancel?() }
+                        case .none:
+                            break
+                        }
+                    }
 
                 case .otherMouseDown:
                     // mouseEventButtonNumber: 0=left, 1=right, 2=middle, 3+=extra
@@ -321,6 +369,15 @@ class MouseEventMonitor {
                     // 왼쪽 드래그 전용 시각 효과(jelly stretch·anchored line)는 적용하지 않는다.
                     m.processMove(loc)
                     DispatchQueue.main.async { m.onMouseMove?(loc) }
+                    // 우클릭 press 중 deadband 초과 이동이면 드래그로 보고 미러 변형을 취소(복귀).
+                    // up 판정과 같은 임계값(Interaction.dragDeadband). otherMouseDragged(휠)엔 rightPressPending이
+                    // 서지 않으니 무영향 — type 가드로 명시.
+                    if type == .rightMouseDragged && m.rightPressPending
+                        && !MouseEventMonitor.isStationaryClick(from: m.rightPressStart, to: loc,
+                                                                deadband: Tokens.Interaction.dragDeadband) {
+                        m.rightPressPending = false
+                        DispatchQueue.main.async { m.onRightPressCancel?() }
+                    }
 
                 case .scrollWheel:
                     let deltaV = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
