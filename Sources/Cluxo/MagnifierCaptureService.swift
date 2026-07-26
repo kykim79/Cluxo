@@ -36,6 +36,17 @@ enum MagnifierCrop {
         guard croppedWidth > 0 else { return 1 }
         return targetPx / croppedWidth
     }
+
+    /// cropRect가 소스 이미지(sourceExtent)와 유효하게 겹치는지 — 여백 채움 합성 전 방어용.
+    /// 모니터 간 이동 순간 captureScreenFrame(캡처 중 디스플레이)과 cursorPosition(이미 새
+    /// 디스플레이)이 어긋나면 cropRect가 소스 밖으로 완전히 벗어난다. 이때 검정 배경만 남은
+    /// 프레임이 publish돼 "검은 돋보기"로 깜빡인다.
+    /// - 일부라도 겹치면(정상 화면 가장자리) true → 검정 여백 채움을 통과시킨다.
+    /// - 교집합이 비거나 1px 미만이면(전환 glitch) false → 호출부가 publish를 스킵하고 이전 프레임 유지.
+    static func isCropVisible(cropRect: CGRect, sourceExtent: CGRect) -> Bool {
+        let visible = cropRect.intersection(sourceExtent)
+        return !visible.isNull && visible.width >= 1 && visible.height >= 1
+    }
 }
 
 // MARK: - MagnifierCaptureService
@@ -122,7 +133,10 @@ final class MagnifierCaptureService {
     private func restart() async {
         guard !isRestarting else { return }
         isRestarting = true
-        await stop()
+        // 모니터 전환용 stop은 이미지를 지우지 않는다 — 지우면 새 stream이 첫 프레임을 publish할
+        // 때까지 MagnifierView가 fallback 검정 원을 그려 "검은 돋보기"로 깜빡인다. 이전 프레임을
+        // 그대로 두면 전환이 시각적으로 매끄럽다.
+        await stop(clearImage: false)
         await start()
         isRestarting = false
     }
@@ -192,13 +206,15 @@ final class MagnifierCaptureService {
         }
     }
 
-    private func stop() async {
+    /// - Parameter clearImage: 완전 종료(렌즈 사라짐)면 true로 이미지를 지운다. 모니터 전환(restart)
+    ///   경로에선 false — 새 stream 첫 프레임까지 이전 프레임을 유지해 fallback 검정 원 노출을 막는다.
+    private func stop(clearImage: Bool = true) async {
         guard let stream else { return }
         try? await stream.stopCapture()
         self.stream = nil
         self.streamOutput = nil
         self.currentDisplayID = nil
-        runtime?.magnifierImage = nil
+        if clearImage { runtime?.magnifierImage = nil }
     }
 
     /// Sample queue(백그라운드)에서 호출됨. CIImage 단계에서 cropping만 하고
@@ -237,6 +253,12 @@ final class MagnifierCaptureService {
             // 여백 배경색: "화면 밖 = 볼 것 없음"이라 불투명 검정. CIColor.black은 alpha=1이라
             // 합성 결과가 불투명해져 색공간/알파 이슈가 없고, 렌즈 stroke·clip 안에서만 보인다
             // (렌즈 이미지 부재 시 MagnifierView의 fallback 배경과도 시각적으로 일관).
+            // 모니터 간 이동 순간 cropRect가 소스 이미지 밖으로 완전히 벗어나면(캡처 중 디스플레이와
+            // 이미 이동한 cursorPosition의 어긋남) 아래 배경 합성이 검정만 남긴 full-size 프레임을
+            // publish해 "검은 돋보기"로 깜빡인다. 소스와 전혀 안 겹치면 이번 프레임을 버리고 이전
+            // 프레임을 유지(return). 일부라도 겹치는 정상 가장자리는 통과 → 검정 여백 채움 적용.
+            guard MagnifierCrop.isCropVisible(cropRect: cropRect, sourceExtent: ciImage.extent) else { return }
+
             let cropped = ciImage.cropped(to: cropRect)
             let background = CIImage(color: CIColor.black).cropped(to: cropRect)
             let filled = cropped.composited(over: background)

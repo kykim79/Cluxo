@@ -93,4 +93,71 @@ final class MagnifierCropTests: XCTestCase {
         // 0 나눗셈 방어 — 빈 extent가 흘러들어도 크래시/inf 없이 1배.
         XCTAssertEqual(MagnifierCrop.upscale(targetPx: 400, croppedWidth: 0), 1, accuracy: accuracy)
     }
+
+    // MARK: - isCropVisible (멀티모니터 전환 검은 돋보기 회귀)
+    //
+    // 모니터 간 이동 순간 cropRect(새 디스플레이 기준)가 캡처 중인 소스 이미지(이전 디스플레이)와
+    // 어긋나면 검정 배경만 남은 프레임이 publish돼 깜빡인다. 소스와 전혀 안 겹치면 false로 걸러
+    // 이전 프레임을 유지해야 한다. 정상 화면 가장자리(일부라도 겹침)는 true로 통과시켜 이번에 추가한
+    // 검정 여백 채움을 유지 — 이 둘을 구분하는 게 핵심.
+
+    // 대부분의 테스트에서 소스 이미지로 쓰는 캡처 프레임 (2048×1152 디스플레이의 픽셀 extent).
+    private let source = CGRect(x: 0, y: 0, width: 2048, height: 1152)
+
+    func test_isCropVisible_fullyInsideIsVisible() {
+        // 화면 중앙의 정상 crop — 완전히 소스 안. true.
+        let crop = CGRect(x: 900, y: 500, width: 200, height: 200)
+        XCTAssertTrue(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
+
+    func test_isCropVisible_partialEdgeOverlapIsVisible() {
+        // 정상 화면 가장자리(좌상단 모서리) — crop origin이 음수라 소스 밖으로 걸치지만
+        // 일부(50×50)가 겹친다. 여백 채움 대상이므로 통과(true).
+        let crop = CGRect(x: -50, y: -50, width: 100, height: 100)
+        let visible = crop.intersection(source)
+        XCTAssertEqual(visible, CGRect(x: 0, y: 0, width: 50, height: 50))
+        XCTAssertTrue(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
+
+    func test_isCropVisible_completelyOutsideIsHidden() {
+        // 전환 glitch — cropRect가 소스 우측 완전 바깥. 교집합이 비어 false → publish 스킵.
+        let crop = CGRect(x: 3000, y: 500, width: 200, height: 200)
+        XCTAssertFalse(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
+
+    func test_isCropVisible_negativeSideCompletelyOutsideIsHidden() {
+        // 반대 방향 전환 glitch — 소스 좌측 완전 바깥(음수 영역). false.
+        let crop = CGRect(x: -400, y: 500, width: 200, height: 200)
+        XCTAssertFalse(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
+
+    func test_isCropVisible_realWorldTransitionScenario() {
+        // 실제 회귀 시나리오: 2048×1152 캡처 중 커서가 1920×1080 디스플레이(글로벌 원점 2048,0)로
+        // 이동. cropRect는 새 디스플레이 local(캡처 프레임 기준 x≈2048~)이 되어 소스와 안 겹침 → false.
+        let crop = MagnifierCrop.cropRect(
+            globalPos: CGPoint(x: 2048 + 400, y: 300),   // 새 디스플레이의 커서
+            screenFrame: CGRect(x: 0, y: 0, width: 2048, height: 1152),  // 아직 이전 디스플레이 프레임
+            scale: 1, magnifierSize: 200, zoom: 2
+        )
+        // crop 중심이 x≈2448 → 소스(0~2048) 완전 바깥.
+        XCTAssertFalse(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
+
+    func test_isCropVisible_touchingEdgeIsHidden() {
+        // 경계 접점만(폭 0의 교집합) — 1px 미만이라 볼 것이 없으므로 false.
+        let crop = CGRect(x: -200, y: 500, width: 200, height: 200)  // 우변이 x=0에 딱 닿음
+        XCTAssertFalse(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
+
+    func test_isCropVisible_subPixelOverlapIsHidden() {
+        // 0.5px만 겹침 — 1px 미만은 사실상 볼 것이 없어 false(검정 여백 방어 임계).
+        let crop = CGRect(x: -199.5, y: 500, width: 200, height: 200)  // 우변 x=0.5
+        XCTAssertFalse(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
+
+    func test_isCropVisible_exactlyOnePixelOverlapIsVisible() {
+        // 정확히 1px 겹침 — 경계 포함(>=1)이라 통과(true).
+        let crop = CGRect(x: -199, y: 500, width: 200, height: 200)  // 우변 x=1
+        XCTAssertTrue(MagnifierCrop.isCropVisible(cropRect: crop, sourceExtent: source))
+    }
 }
