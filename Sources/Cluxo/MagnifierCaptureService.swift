@@ -6,6 +6,38 @@ import ScreenCaptureKit
 
 private let log = Logger(subsystem: "com.ktoy.Cluxo", category: "Magnifier")
 
+// MARK: - MagnifierCrop (순수 geometry)
+//
+// processFrame의 crop 사각형·업스케일 배율 계산을 CIImage/CIContext 의존과 분리한
+// 순수 함수. GUI 없이 unit test 가능 (`MagnifierCropTests`).
+enum MagnifierCrop {
+    /// cursor 글로벌 좌표(Cocoa Y-up) → 캡처 디스플레이 픽셀 좌표의 crop 사각형.
+    /// 한 변 = captureSizePx = (magnifierSize / zoom) × scale 인 정사각형이며,
+    /// cursor 지점(local px)이 정중앙에 온다.
+    /// 서브픽셀 crop 허용 — 정수 정렬(.integral)하면 cursor가 픽셀 경계를 넘을 때 crop이 1px씩
+    /// 점프하고 zoom배로 확대돼 떨림으로 보인다. CIImage 보간이 부드럽게 처리한다.
+    static func cropRect(globalPos: CGPoint, screenFrame: CGRect, scale: CGFloat,
+                         magnifierSize: CGFloat, zoom: CGFloat) -> CGRect {
+        let localX = globalPos.x - screenFrame.origin.x
+        let localY = globalPos.y - screenFrame.origin.y
+        let captureSizePx = (magnifierSize / zoom) * scale
+        return CGRect(
+            x: localX * scale - captureSizePx / 2,
+            y: localY * scale - captureSizePx / 2,
+            width: captureSizePx,
+            height: captureSizePx
+        )
+    }
+
+    /// 표시 해상도(targetPx)까지의 업스케일 배율.
+    /// crop 폭이 항상 captureSizePx로 유지되면(=여백 채움 이후) 결과는 항상 zoom과 같다 —
+    /// 화면 경계에 걸려 crop이 잘리면 croppedWidth가 작아져 과도한 배율이 나오던 것을 방지.
+    static func upscale(targetPx: CGFloat, croppedWidth: CGFloat) -> CGFloat {
+        guard croppedWidth > 0 else { return 1 }
+        return targetPx / croppedWidth
+    }
+}
+
 // MARK: - MagnifierCaptureService
 //
 // ScreenCaptureKit(SCStream)으로 주 디스플레이를 20Hz 캡처하고,
@@ -187,22 +219,29 @@ final class MagnifierCaptureService {
             let globalPos = runtime.cursorPosition
             let screenFrame = self.captureScreenFrame
             let scale = self.captureScreenScale
-            let localX = globalPos.x - screenFrame.origin.x
-            let localY = globalPos.y - screenFrame.origin.y
 
-            let zoom = settings.magnifierZoom
-            let captureSizePx = (settings.magnifierSize / zoom) * scale
-            // 서브픽셀 crop 허용 — 정수 정렬(.integral)하면 cursor가 픽셀 경계를 넘을 때 crop이 1px씩
-            // 점프하고 zoom배로 확대돼 떨림으로 보인다. CIImage 보간이 부드럽게 처리한다.
-            let cropRect = CGRect(
-                x: localX * scale - captureSizePx / 2,
-                y: localY * scale - captureSizePx / 2,
-                width: captureSizePx,
-                height: captureSizePx
+            let cropRect = MagnifierCrop.cropRect(
+                globalPos: globalPos,
+                screenFrame: screenFrame,
+                scale: scale,
+                magnifierSize: settings.magnifierSize,
+                zoom: settings.magnifierZoom
             )
 
+            // 화면 가장자리 보정 — 커서가 가장자리에 있으면 cropRect가 캡처 이미지 extent 밖으로
+            // 걸친다. CIImage.cropped(to:)는 이미지 extent와 cropRect의 **교집합**만 반환하므로
+            // 그대로 두면 잘린 반쪽 이미지가 되어 (1)업스케일이 잘린 폭 기준으로 과대 계산되고
+            // (2)뷰의 scaledToFill이 커서 지점을 렌즈 정중앙에서 밀어낸다.
+            // → cropRect 전체 크기의 불투명 배경 위에 잘린 이미지를 합성해 extent를 항상 cropRect로
+            //   고정한다. 화면 밖 여백은 배경색으로 채워지고 커서 지점은 언제나 렌즈 정중앙에 온다.
+            // 여백 배경색: "화면 밖 = 볼 것 없음"이라 불투명 검정. CIColor.black은 alpha=1이라
+            // 합성 결과가 불투명해져 색공간/알파 이슈가 없고, 렌즈 stroke·clip 안에서만 보인다
+            // (렌즈 이미지 부재 시 MagnifierView의 fallback 배경과도 시각적으로 일관).
             let cropped = ciImage.cropped(to: cropRect)
-            let extent = cropped.extent
+            let background = CIImage(color: CIColor.black).cropped(to: cropRect)
+            let filled = cropped.composited(over: background)
+            let extent = filled.extent
+            // 정상 경로에선 여백 채움으로 extent == cropRect(항상 full size). 가드는 방어용으로 유지.
             guard !extent.isNull, !extent.isEmpty, !extent.isInfinite, extent.width > 0 else { return }
 
             // 화질 개선 파이프라인:
@@ -210,8 +249,8 @@ final class MagnifierCaptureService {
             //     bilinear 업스케일보다 가장자리가 선명. (소스 픽셀 한계는 못 넘지만 blur는 줄어든다.)
             //  2) 가벼운 sharpen으로 확대로 뭉개진 윤곽을 또렷하게.
             let targetPx = settings.magnifierSize * scale
-            var output = cropped
-            let upscale = targetPx / extent.width
+            var output = filled
+            let upscale = MagnifierCrop.upscale(targetPx: targetPx, croppedWidth: extent.width)
             if upscale > 1.01 {
                 output = output.applyingFilter("CILanczosScaleTransform", parameters: [
                     kCIInputScaleKey: upscale,
