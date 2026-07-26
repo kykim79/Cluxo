@@ -254,6 +254,26 @@ private struct RingTab: View {
                     desc("원형이 가장 자연스럽습니다. 둥근 사각형은 코드 영역 강조, 마름모는 시선 집중도가 가장 높습니다.")
                 }
 
+                PrefSection(label: "테두리 스타일") {
+                    Picker("테두리 스타일", selection: $settings.ringBorderStyle) {
+                        ForEach(CursorSettings.RingBorderStyle.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    desc("링 테두리(외곽선)를 그리는 방식입니다. 실선이 기본이고, 점선·도트는 더 가벼운 인상을 줍니다.")
+                }
+
+                PrefSection(label: "채움 스타일") {
+                    Picker("채움 스타일", selection: $settings.ringFillStyle) {
+                        ForEach(CursorSettings.RingFillStyle.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    desc("테두리 위에 더하는 채움·장식입니다. 없음이 기본이고, 그라디언트는 링 바깥이 진하고 안쪽으로 갈수록 옅어지며, 방사형 눈금은 다이얼·게이지 느낌을 줍니다. 테두리 스타일과 자유롭게 조합됩니다(모든 모양 지원).")
+
+                    // "링 채우기(도넛)"는 채움 스타일과 직교하는 별개 축(안쪽 면 균일 채움)이라 채움 스타일과 함께 묶는다.
+                    Toggle("링 채우기 (반투명 도넛)", isOn: $settings.isRingFillEnabled)
+                    desc("링 안쪽을 반투명 링 색으로 채워 도넛 형태로. 흰 배경에서도 잘 보입니다.")
+                }
+
                 PrefSection(label: "크기") {
                     Picker("크기", selection: $settings.ringSize) {
                         ForEach(CursorSettings.RingSize.allCases) { Text($0.label).tag($0) }
@@ -279,17 +299,9 @@ private struct RingTab: View {
                     desc("얇은 테두리는 미니멀한 인상, 굵은 테두리는 멀리서도 잘 보입니다.")
                 }
 
-                PrefSection(label: "테두리 스타일") {
-                    Picker("스타일", selection: $settings.borderStyle) {
-                        ForEach(CursorSettings.BorderStyle.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-
+                PrefSection(label: "링 효과") {
                     Toggle("이중 링", isOn: $settings.hasInnerRing)
                     desc("메인 링 안쪽에 반투명 보조 선을 추가해 두께감 보강.")
-
-                    Toggle("링 채우기 (반투명 도넛)", isOn: $settings.isRingFillEnabled)
-                    desc("링 안쪽을 반투명 링 색으로 채워 도넛 형태로. 흰 배경에서도 잘 보입니다.")
 
                     Toggle("원근 왜곡", isOn: $settings.isPerspectiveWarping)
                     desc("드래그 방향에 따라 링이 살짝 기울어지는 입체감 효과.")

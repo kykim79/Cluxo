@@ -3746,6 +3746,86 @@
           }
         }
       }
+    },
+    "링 테두리(외곽선)를 그리는 방식입니다. 실선이 기본이고, 점선·도트는 더 가벼운 인상을 줍니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How the ring's border (outline) is drawn. Solid is the default; dashed and dotted feel lighter."
+          }
+        }
+      }
+    },
+    "테두리 위에 더하는 채움·장식입니다. 없음이 기본이고, 그라디언트는 링 바깥이 진하고 안쪽으로 갈수록 옅어지며, 방사형 눈금은 다이얼·게이지 느낌을 줍니다. 테두리 스타일과 자유롭게 조합됩니다(모든 모양 지원).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill and decoration added on top of the border. None is the default; gradient is darkest at the ring's outer edge and fades inward, and radial ticks give a dial/gauge look. Combines freely with any border style (all shapes supported)."
+          }
+        }
+      }
+    },
+    "링에 더하는 채움·장식(없음·그라디언트·방사형 눈금)을 정합니다. 테두리 스타일은 환경설정에서 조절합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the fill/decoration added to the ring (none, gradient, or radial ticks). Border style is adjusted in Preferences."
+          }
+        }
+      }
+    },
+    "채움 스타일": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill Style"
+          }
+        }
+      }
+    },
+    "점선": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dashed"
+          }
+        }
+      }
+    },
+    "도트": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dotted"
+          }
+        }
+      }
+    },
+    "그라디언트": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gradient"
+          }
+        }
+      }
+    },
+    "방사형 눈금": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radial Ticks"
+          }
+        }
+      }
     }
   }
 }

@@ -18,6 +18,15 @@ final class CursorSettings: ObservableObject {
     /// 커서 링 색은 그대로 유지된다. (v1.3.0 이전엔 그리기 색 선택이 ringColor를 직접 바꿨다.)
     @Persisted("drawingColor", default: RingColor.cyan) var drawingColor: RingColor
     @Persisted("ringShape", default: RingShape.circle) var ringShape: RingShape
+    /// 링 **테두리를 그리는 방식**(stroke) — 실선/점선/도트. 채움(`ringFillStyle`)·모양(`ringShape`)과 **직교**한다.
+    /// 15회차에서 성격이 다른 두 축("테두리 그리는 방식" ↔ "채움·장식")을 분리하며 신설(구 단일 `RingFillStyle`에서
+    /// solid/dashed/dotted를 이 축으로 뽑음). 기본 `.solid` = 현행 동작.
+    @Persisted("ringBorderStyle", default: RingBorderStyle.solid) var ringBorderStyle: RingBorderStyle
+    /// 링 **채움/장식**(fill) — 없음/그라디언트/방사형 눈금. 테두리(`ringBorderStyle`)와 **직교**해 자유 조합된다
+    /// (예: 점선 테두리 + 방사형 눈금). 15회차에서 구 단일 `RingFillStyle`(solid/dashed/dotted/radialTicks/gradient)을
+    /// 두 축으로 분리하며 재정의(장식만 남김). 기본 `.none`. 저장 키(`ringFillStyle`)는 재사용하되 case가 바뀌어
+    /// `migrateLegacyRingStyle`이 구 값을 두 축으로 분해한다.
+    @Persisted("ringFillStyle", default: RingFillStyle.none) var ringFillStyle: RingFillStyle
     @Persisted("ringSize", default: RingSize.medium) var ringSize: RingSize
     @Persisted("ringOpacity", default: 1.0, debounce: 0.3) var ringOpacity: Double
     @Persisted("animationSpeed", default: AnimationSpeed.normal) var animationSpeed: AnimationSpeed
@@ -56,7 +65,6 @@ final class CursorSettings: ObservableObject {
     @Persisted("drawingToolbarLeading", default: CGFloat(28)) var drawingToolbarLeading: CGFloat
     @Persisted("drawingToolbarBottom", default: CGFloat(110)) var drawingToolbarBottom: CGFloat
     @Persisted("borderWeight", default: BorderWeight.thin) var borderWeight: BorderWeight
-    @Persisted("borderStyle", default: BorderStyle.solid) var borderStyle: BorderStyle
     @Persisted("perspectiveWarping", default: false) var isPerspectiveWarping: Bool
     /// #16 젤리 stretch — 드래그가 빠를수록 링이 이동 방향으로 늘어난다. **default on**(현행 동작 유지).
     /// OFF면 stretch 완전 비활성(드래그해도 원 유지). 세기는 `velocityStretchIntensity`.
@@ -173,6 +181,47 @@ final class CursorSettings: ObservableObject {
         if hadComet { return .comet }   // 둘 다 켰어도 코멧 우선
         if hadTrail { return .cursor }
         return nil
+    }
+
+    /// v1.4.x 이전: 링을 **그리는 방식**이 단일 `RingFillStyle`(solid/dashed/dotted/radialTicks/gradient)이라
+    /// 성격이 다른 둘 — "테두리 그리는 방식"(실선/점선/도트)과 "채움·장식"(그라디언트/방사형 눈금) — 을 한 enum에
+    /// 섞고 있었다. 15회차에서 **테두리 축(`RingBorderStyle`)** 과 **채움 축(`RingFillStyle`)** 으로 분리해 자유
+    /// 조합하게 했다. 저장 키(`ringFillStyle`)는 재사용하되 case 의미가 바뀌므로, 구 단일 값을 두 축으로 분해해
+    /// `ringBorderStyle`/`ringFillStyle` 두 키에 다시 쓴다(무회귀).
+    ///
+    /// **`CursorSettings`를 만들기 전에 불러야 한다.** `@Persisted`는 wrapper init에서 UserDefaults를
+    /// 즉시 읽으므로(`Persisted.swift`), `CursorSettings.init()` 본문에서 옮기면 이미 늦다.
+    /// 호출부: `main.swift` (AppDelegate 생성 전).
+    ///
+    /// **멱등:** 이미 분리된 형식(`ringBorderStyle` 키 존재)이면 no-op — 재실행해도 안전. 분해할 레거시 원자가
+    /// 하나도 없으면(신규 사용자) @Persisted 기본값(solid/none)에 맡기고 손대지 않는다. 12회차 이전의 죽은
+    /// `borderStyle`(실선/대시) 키가 남아 있으면(=12회차를 건너뛴 직행 업그레이드) 대시를 원자 `"dashed"`로 흡수한다.
+    nonisolated static func migrateLegacyRingStyle(_ defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: "ringBorderStyle") == nil else { return }  // 이미 두 축 — 멱등 no-op
+        let legacyFill = defaults.string(forKey: "ringFillStyle")               // 12~14회차 단일 값
+        let ancientBorder = defaults.string(forKey: "borderStyle")             // pre-12회차 죽은 키
+        defer { defaults.removeObject(forKey: "borderStyle") }                  // 죽은 레거시 키 정리
+        // 분해할 원자가 하나도 없으면 신규 사용자 — 기본값(solid/none)이 그대로 적용되게 손대지 않는다.
+        guard legacyFill != nil || ancientBorder != nil else { return }
+        let atom = legacyFill ?? (ancientBorder == "dashed" ? "dashed" : "solid")
+        let split = legacyRingStyleSplit(atom)
+        defaults.set(split.border, forKey: "ringBorderStyle")
+        defaults.set(split.fill, forKey: "ringFillStyle")
+    }
+
+    /// 구 단일 `RingFillStyle` 문자열 → 분리된 (테두리 축, 채움 축) 원자. 순수 함수로 분리해 unit test한다.
+    /// 반환은 각 enum의 rawValue 문자열이다(`RingBorderStyle`: solid/dashed/dotted, `RingFillStyle`: none/gradient/radialTicks).
+    ///   solid       → (solid,  none)        dashed → (dashed, none)      dotted → (dotted, none)
+    ///   gradient    → (solid,  gradient)    radialTicks → (solid, radialTicks)    미지정/기타 → (solid, none)
+    nonisolated static func legacyRingStyleSplit(_ raw: String) -> (border: String, fill: String) {
+        switch raw {
+        case "solid":       return ("solid", "none")
+        case "dashed":      return ("dashed", "none")
+        case "dotted":      return ("dotted", "none")
+        case "gradient":    return ("solid", "gradient")
+        case "radialTicks": return ("solid", "radialTicks")
+        default:            return ("solid", "none")
+        }
     }
 
     private func scheduleCustomColorSave() {
@@ -382,7 +431,7 @@ final class CursorSettings: ObservableObject {
                 case 0: let c = RingSize.allCases; return j < c.count && c[j] == settings.ringSize
                 case 1: return j < Self.ringOpacities.count && abs(settings.ringOpacity - Self.ringOpacities[j]) < 0.025
                 case 2: let c = BorderWeight.allCases; return j < c.count && c[j] == settings.borderWeight
-                case 3: let c = BorderStyle.allCases; return j < c.count && c[j] == settings.borderStyle
+                case 3: let c = RingFillStyle.allCases; return j < c.count && c[j] == settings.ringFillStyle
                 default: return false
                 }
             case .glow:   // sub 1 = 트레일 branch (none/cursor/comet). sub 0·2는 leaf 토글.
@@ -484,7 +533,7 @@ final class CursorSettings: ObservableObject {
                 SubItem(label: "크기".loc, desc: "링의 지름을 정합니다.".loc, children: RingSize.allCases.map { SubItem(label: $0.label) }),
                 SubItem(label: "투명도".loc, desc: "링의 불투명도를 정합니다.".loc, children: Self.ringOpacities.map { SubItem(label: "\(Int($0 * 100))%") }),
                 SubItem(label: "두께".loc, desc: "링 외곽선의 두께를 정합니다.".loc, children: BorderWeight.allCases.map { SubItem(label: $0.label) }),
-                SubItem(label: "스타일".loc, desc: "링 외곽선의 선 종류(실선·점선 등)를 정합니다.".loc, children: BorderStyle.allCases.map { SubItem(label: $0.label) }),
+                SubItem(label: "채움 스타일".loc, desc: "링에 더하는 채움·장식(없음·그라디언트·방사형 눈금)을 정합니다. 테두리 스타일은 환경설정에서 조절합니다.".loc, children: RingFillStyle.allCases.map { SubItem(label: $0.label) }),
             ]
             case .color:     return RingColor.allCases.filter { $0 != .custom }.map { SubItem(icon: nil, label: $0.label) }
             case .ringShape: return RingShape.allCases.map { SubItem(icon: nil, label: $0.label) }
@@ -512,6 +561,58 @@ final class CursorSettings: ObservableObject {
             case .squircle: return "둥근 사각형".loc
             case .rhombus:  return "둥근 마름모".loc
             case .hexagon:  return "둥근 육각형".loc
+            }
+        }
+    }
+
+    /// 커서 링 **테두리를 그리는 방식**(stroke) — 채움(`RingFillStyle`)·모양(`RingShape`)과 직교한다.
+    /// 링의 외곽선을 실선으로 그릴지·점선/도트로 끊어 그릴지를 정한다. dash 패턴은 순수함수
+    /// `RingFillGeometry.dashPattern(for:lineWidth:)`이 계산(unit test). 기본 `.solid` = 현행 동작.
+    ///
+    /// **축 분리(15회차):** 구 단일 `RingFillStyle`이 "테두리 그리는 방식"과 "채움·장식"을 섞고 있어, 실선/점선/도트를
+    /// 이 축으로 뽑아 채움 축과 자유 조합하게 했다(예: 점선 테두리 + 방사형 눈금). 레거시 단일 값 분해는
+    /// `migrateLegacyRingStyle`. `allCases` 순서 = 환경설정 Picker 표시 순서.
+    enum RingBorderStyle: String, CaseIterable, Identifiable {
+        /// 실선 스트로크 (기본·현행).
+        case solid
+        /// 링 스트로크를 균등 대시(점선)로.
+        case dashed
+        /// 링 스트로크를 점(round-cap dot)들로.
+        case dotted
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .solid:  return "실선".loc
+            case .dashed: return "점선".loc
+            case .dotted: return "도트".loc
+            }
+        }
+    }
+
+    /// 커서 링 **채움/장식**(fill) — 테두리(`RingBorderStyle`)·모양(`RingShape`)과 직교한다. 테두리는 항상
+    /// `RingBorderStyle`대로 그려지고, 이 값은 그 위에 더할 장식(그라디언트 도넛 밴드 · 방사형 눈금)을 정한다.
+    /// 기본 `.none` = 장식 없음(테두리만).
+    ///
+    /// **축 분리(15회차):** 구 단일 `RingFillStyle`(solid/dashed/dotted/radialTicks/gradient)에서 solid/dashed/dotted를
+    /// 테두리 축(`RingBorderStyle`)으로 뽑고, 여기엔 장식(그라디언트·방사형 눈금)만 남겼다. `.radialTicks`는
+    /// **전 모양**(원·둥근사각형·둥근마름모·둥근육각형)에 방사 눈금을 그린다(14회차 — 각 각도에서 모양 외곽선까지,
+    /// `RingFillGeometry.outlineRadius`). `.gradient`는 그 모양의 동심 도넛 밴드를 바깥→안쪽으로 여러 겹 그려
+    /// 바깥 진함→안쪽 옅음 페이드를 만든다(15회차). `allCases` 순서 = 환경설정 Picker 표시 순서.
+    enum RingFillStyle: String, CaseIterable, Identifiable {
+        /// 장식 없음 — 테두리만(기본).
+        case none
+        /// 링 도넛 폭을 굵기 방향(바깥 진함→안쪽 옅음)으로 페이드 — 단색 링 색 알파 램프.
+        case gradient
+        /// 원주를 따라 짧은 방사형 눈금(tick)을 배열 — 다이얼/게이지 느낌. 전 모양에 그린다.
+        case radialTicks
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .none:        return "없음".loc
+            case .gradient:    return "그라디언트".loc
+            case .radialTicks: return "방사형 눈금".loc
             }
         }
     }
@@ -679,17 +780,6 @@ final class CursorSettings: ObservableObject {
             case .normal: return "보통".loc
             case .bold:   return "굵게".loc
             case .heavy:  return "두껍게".loc
-            }
-        }
-    }
-
-    enum BorderStyle: String, CaseIterable, Identifiable {
-        case solid, dashed
-        var id: String { rawValue }
-        var label: String {
-            switch self {
-            case .solid:  return "실선".loc
-            case .dashed: return "대시".loc
             }
         }
     }

@@ -188,6 +188,62 @@ enum Tokens {
         static let intensityMax: Double = 2.0
     }
 
+    // MARK: RingFill — 커서 링 테두리·채움/장식 스타일 (모양과 직교하는 두 축)
+
+    /// 커서 링의 **테두리 스타일**(`CursorSettings.RingBorderStyle`)·**채움/장식 스타일**(`CursorSettings.RingFillStyle`)
+    /// 렌더 상수. 모양(`RingShape`)과 **직교**하는 두 축 — 형태는 그대로 두고, 테두리(실선/점선/도트)와
+    /// 채움(없음/그라디언트/방사형 눈금)을 자유 조합한다(15회차 축 분리). 계산은 순수함수 `RingFillGeometry`
+    /// (dash 패턴·tick 개수·gradient 밴드)가 하고 여기엔 값만.
+    ///
+    /// **dash 단일 출처:** `dashOnFactor`/`dashOffFactor`는 **테두리** `.dashed`의 스트로크 대시 리듬이다 —
+    /// 15회차 축 분리로 dash는 채움이 아니라 테두리 축(`RingBorderStyle`)이 정한다(값은 12회차 승격 이후 무변경,
+    /// `[lw*2.2, lw*1.4]`). 모두 lineWidth 비례라 링 크기와 무관하게 균일한 리듬을 준다.
+    ///
+    /// **gradient는 동심 도넛 밴드 알파 페이드(단색)** — 15회차에서 `RadialGradient`(원형 동심 램프)를 **동심
+    /// 도넛 밴드**로 바꿨다. RadialGradient는 비-원(마름모·육각형·둥근사각형) 도넛에서 램프가 모양 외곽선을
+    /// 안 따라가 어긋나 보였다 → 그 **모양의 도넛 밴드를 바깥→안쪽으로 `gradientLayers`겹** 그리며 알파를
+    /// 낮춰(외곽선을 정확히 따라가는 페이드) 해결. 중심(innerSize/2 안쪽)은 밴드가 안 채워 투명(중심 안 채움).
+    /// `gradientCenterOpacity`(**진함 pole = 바깥 밴드**)/`gradientEdgeOpacity`(**옅음 pole = 안쪽 밴드**)는
+    /// **한 색(ringColor)의 투명도만** 낮추는 램프다(다색·rainbow 아님). 이름의 center/edge는 **진함/옅음
+    /// 강도 pole**을 뜻하며 기하적 중심/가장자리가 아니다(13회차 재정의). 페이드 범위가 stroke 굵기(4~6px)가
+    /// 아니라 도넛 폭이라 얇은 테두리에서도 실선과 구분된다. 2026-07-26 사용자 승인: Aesthetic
+    /// anti-pattern을 "다색 그라데이션 금지 / 단색 알파 페이드 허용"으로 정제(DESIGN.md "Ring Fill" + Decisions
+    /// Log 참고). 다색을 섞는 그라데이션을 새로 추가하려면 별도 사용자 승인이 필요하다.
+    enum RingFill {
+        /// [dashed] 대시 on(선분) 길이 = lineWidth × 이 값. fillStyle `.dashed` 스트로크 대시(구 리터럴 lw*2.2).
+        static let dashOnFactor: CGFloat = 2.2
+        /// [dashed] 대시 off(간격) 길이 = lineWidth × 이 값. on>off라 선분이 우세(구 리터럴 lw*1.4).
+        static let dashOffFactor: CGFloat = 1.4
+        /// [dotted] 점 on 길이 — round cap과 함께 점을 만드는 near-zero 렌더 상수(디자인 수치 아님, Tilt.activationEpsilon류).
+        static let dotOnLength: CGFloat = 0.01
+        /// [dotted] 점 간격 = lineWidth × 이 값. 점 지름(=lw)보다 넓혀 점이 분리돼 보이게.
+        static let dotGapFactor: CGFloat = 1.8
+        /// [radialTicks] 눈금 사이 **목표 호 간격(pt)** — 개수를 이 간격 기준으로 둘레에 비례시켜 링 크기가
+        /// 달라도 **눈금 간격이 일정**하게 유지된다(15회차, 구 고정 `tickCount` 60 대체). 개수 계산은 순수함수
+        /// `RingFillGeometry.tickCount(forOuterRadius:spacing:…)`. 값 근거: medium 링(size 54, outerRadius 27)
+        /// 둘레 2π·27 ≈ 169.6pt를 2.8로 나누면 ≈ 61 ≈ 60개 → **기존 밀도 유지**. 큰 링은 개수가 늘어 촘촘함 유지.
+        static let tickSpacing: CGFloat = 2.8
+        /// [radialTicks] 눈금 개수 하한 — 아주 작은 링에서 다이얼 느낌이 사라질 만큼 과소해지지 않게 방어(15회차).
+        /// 실제 크기 범위(small 36pt → ≈40개)에선 발동하지 않는 안전 하한.
+        static let tickCountMin: Int = 24
+        /// [radialTicks] 눈금 개수 상한 — 아주 큰 링에서 과다·60Hz 비용 폭주를 막는 방어(15회차).
+        /// 실제 크기 범위(xlarge 96pt → ≈108개)에선 발동하지 않는 안전 상한. Path 120선분도 60Hz 비용 무시.
+        static let tickCountMax: Int = 120
+        /// [radialTicks] 눈금 길이 = ring size × 이 값(안쪽 방향). 촘촘해진 만큼 짧게(12회차 0.14→0.11). 크기 비례.
+        static let tickLengthFactor: CGFloat = 0.11
+        /// [radialTicks] 눈금 두께 = borderWeight.lineWidth × 이 값. 촘촘해진 만큼 가늘게 붙지 않게(12회차 0.9→0.55).
+        static let tickWidthFactor: CGFloat = 0.55
+        /// [gradient] 동심 도넛 밴드 겹수(15회차) — 부드러움/성능 트레이드오프. 8~16 수준(12 권장).
+        /// 밴드가 많을수록 페이드가 부드럽지만 body 렌더 도형 수가 늘어난다(60Hz — 12겹은 tick 60개 수준으로 무시).
+        static let gradientLayers: Int = 12
+        /// [gradient] **진함 pole = 바깥 도넛 밴드** 의 불투명도 배율(× ringOpacity) — 바깥 링이 진하게.
+        /// 값 1.0 무변경(13회차 방향 반전, 15회차 매체를 RadialGradient→동심 밴드로 바꿔도 강도는 그대로, guardian 비준).
+        static let gradientCenterOpacity: Double = 1.0
+        /// [gradient] **옅음 pole = 안쪽 도넛 밴드** 의 불투명도 배율(× ringOpacity) — 안쪽으로 옅어짐.
+        /// 값 0.15 무변경(옅되 안쪽 링까지 존재, 15회차 동심 밴드로도 강도 그대로, guardian 비준).
+        static let gradientEdgeOpacity: Double = 0.15
+    }
+
     // MARK: Motion — DESIGN.md 모션 토큰의 Swift Animation 매핑
 
     enum Motion {

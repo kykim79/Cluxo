@@ -452,10 +452,10 @@ final class KeyboardHotkeyHandler {
                 settings.borderWeight = c[subSub]
                 keystrokeOverlay.showStatusNotification(valueText("🔲", "테두리 두께", c[subSub].label))
             case 3:
-                let c = CursorSettings.BorderStyle.allCases
+                let c = CursorSettings.RingFillStyle.allCases
                 guard subSub < c.count else { return }
-                settings.borderStyle = c[subSub]
-                keystrokeOverlay.showStatusNotification(valueText("🔲", "테두리 스타일", c[subSub].label))
+                settings.ringFillStyle = c[subSub]
+                keystrokeOverlay.showStatusNotification(valueText("🔲", "채움 스타일", c[subSub].label))
             default: break
             }
         default: break

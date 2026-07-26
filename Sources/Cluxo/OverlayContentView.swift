@@ -565,6 +565,33 @@ struct SquircleShape: Shape {
     }
 }
 
+/// 방사형 눈금 링 — 등간격 방사 tick mark(다이얼/게이지). `count`개 눈금을 각 각도에서 **그 모양의 외곽선**까지
+/// 그린다(바깥 끝=외곽선, 안쪽 끝=외곽선−`length`). 14회차: 원 전용이던 눈금을 **전 모양**으로 확장 —
+/// 각도는 균일, 바깥 반경만 `RingFillGeometry.outlineRadius`(모양별 ray-외곽선 교차)가 모양마다 다르게 준다.
+/// 눈금 각도·반지름·외곽선 교차는 순수함수 `RingFillGeometry`가 계산(unit test). stroke lineWidth·색은 호출부.
+struct RadialTicksShape: Shape {
+    var count: Int
+    var length: CGFloat
+    var shape: CursorSettings.RingShape
+    /// squircle 모서리 반경(호출부가 `size × 0.28` 주입). 그 외 모양은 outlineRadius에서 무시된다.
+    var cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let size = min(rect.width, rect.height)
+        for a in RingFillGeometry.tickAngles(count: count) {
+            // 각도 a에서 모양 외곽선까지의 반경 → 그 지점에서 안쪽으로 length만큼이 눈금 한 개.
+            let outer = RingFillGeometry.outlineRadius(shape: shape, angle: a, size: size, cornerRadius: cornerRadius)
+            let (innerR, outerR) = RingFillGeometry.tickRadii(outerRadius: outer, length: length)
+            let cosA = CGFloat(cos(a)), sinA = CGFloat(sin(a))
+            path.move(to: CGPoint(x: center.x + innerR * cosA, y: center.y + innerR * sinA))
+            path.addLine(to: CGPoint(x: center.x + outerR * cosA, y: center.y + outerR * sinA))
+        }
+        return path
+    }
+}
+
 extension CursorSettings.RingShape {
     /// 클릭·버스트·흔들기·휠클릭 등 모든 효과가 ring shape를 따라가도록 재사용하는 type-erased Shape.
     var anyShape: AnyShape {
@@ -582,9 +609,10 @@ struct RingAppearance {
     let color: Color
     let size: CGFloat
     let shape: CursorSettings.RingShape
+    let borderStyle: CursorSettings.RingBorderStyle
+    let fillStyle: CursorSettings.RingFillStyle
     let opacity: Double
     let borderWeight: CursorSettings.BorderWeight
-    let borderStyle: CursorSettings.BorderStyle
     let isPerspectiveWarping: Bool
     let hasInnerRing: Bool
     let isRingFillEnabled: Bool
@@ -598,9 +626,10 @@ struct RingAppearance {
         self.color = effectiveColor
         self.size = settings.ringSize.diameter
         self.shape = settings.ringShape
+        self.borderStyle = settings.ringBorderStyle
+        self.fillStyle = settings.ringFillStyle
         self.opacity = settings.ringOpacity
         self.borderWeight = settings.borderWeight
-        self.borderStyle = settings.borderStyle
         self.isPerspectiveWarping = settings.isPerspectiveWarping
         self.hasInnerRing = settings.hasInnerRing
         self.isRingFillEnabled = settings.isRingFillEnabled
@@ -640,13 +669,43 @@ struct CursorRingView: View {
 
     @State private var breathingScale: CGFloat = 0.94
 
+    /// 바깥 링 베이스 스트로크 — 테두리 스타일(`borderStyle`)이 dash 패턴을 결정한다(15회차 축 분리: dash가
+    /// 채움이 아니라 테두리 축으로 이동). 채움(gradient/radialTicks)과 **직교**하므로 이 스트로크는 채움과 무관하게
+    /// 항상 그려진다(gradient 채움이어도 테두리는 유지).
+    /// - `.solid`: 실선(dash 없음).
+    /// - `.dashed`/`.dotted`: `RingFillGeometry.dashPattern`이 계산. dotted는 round cap으로 점이 된다.
     private var strokeStyle: StrokeStyle {
         let lw = appearance.borderWeight.lineWidth
-        return StrokeStyle(
-            lineWidth: lw,
-            lineCap: .round,
-            dash: appearance.borderStyle == .dashed ? [lw * 2.2, lw * 1.4] : []
-        )
+        switch appearance.borderStyle {
+        case .solid:
+            return StrokeStyle(lineWidth: lw, lineCap: .round)
+        case .dashed, .dotted:
+            return StrokeStyle(
+                lineWidth: lw,
+                lineCap: appearance.borderStyle == .dotted ? .round : .butt,
+                dash: RingFillGeometry.dashPattern(for: appearance.borderStyle, lineWidth: lw)
+            )
+        }
+    }
+
+    /// [gradient] 동심 도넛 밴드 — 그 **모양(RingShape)의 도넛 밴드를 바깥→안쪽으로 여러 겹** 그리며 알파를
+    /// 낮춰 외곽선을 정확히 따라가는 페이드를 만든다(15회차 — RadialGradient 원형 램프의 비-원 어긋남 해결).
+    /// 밴드 지름·알파는 순수함수 `RingFillGeometry.gradientBandDiameters`/`gradientBandOpacity`가 계산(unit test).
+    /// 밴드는 인접(비겹침) 도넛이라 알파 누적이 없고, 안쪽 밴드가 innerSize에서 끝나 중심은 투명(중심 안 채움).
+    @ViewBuilder
+    private var gradientDonutBands: some View {
+        let layers = Tokens.RingFill.gradientLayers
+        ForEach(0..<layers, id: \.self) { i in
+            let d = RingFillGeometry.gradientBandDiameters(
+                index: i, layers: layers, outerSize: appearance.size, innerSize: innerSize)
+            let alpha = RingFillGeometry.gradientBandOpacity(
+                index: i, layers: layers,
+                centerOpacity: Tokens.RingFill.gradientCenterOpacity,
+                edgeOpacity: Tokens.RingFill.gradientEdgeOpacity)
+            DonutFillShape(innerDiameter: d.inner, ringShape: appearance.shape)
+                .fill(appearance.color.opacity(appearance.opacity * alpha), style: FillStyle(eoFill: true))
+                .frame(width: d.outer, height: d.outer)
+        }
     }
 
     private var innerStrokeStyle: StrokeStyle {
@@ -691,24 +750,26 @@ struct CursorRingView: View {
         min(1, coefficient * intensity * ringOpacity * glowMultiplier)
     }
 
+    /// 링 스트로크를 그린다. `content`는 스트로크 발색(ShapeStyle) — 단색(안쪽 링·solid 바깥 링) 또는
+    /// 굵기 방향 그라디언트(gradient 스타일 바깥 링). 색 결정은 호출부, 여기선 모양별 stroke만.
     @ViewBuilder
-    private func ringShape(diameter: CGFloat, style: StrokeStyle, ringOpacity: Double) -> some View {
+    private func ringShape(diameter: CGFloat, style: StrokeStyle, content: AnyShapeStyle) -> some View {
         switch appearance.shape {
         case .circle:
             Circle()
-                .stroke(appearance.color.opacity(ringOpacity), style: style)
+                .stroke(content, style: style)
                 .frame(width: diameter, height: diameter)
         case .squircle:
             RoundedRectangle(cornerRadius: diameter * 0.28, style: .continuous)
-                .stroke(appearance.color.opacity(ringOpacity), style: style)
+                .stroke(content, style: style)
                 .frame(width: diameter, height: diameter)
         case .rhombus:
             RhombusShape()
-                .stroke(appearance.color.opacity(ringOpacity), style: style)
+                .stroke(content, style: style)
                 .frame(width: diameter, height: diameter)
         case .hexagon:
             RoundedHexagonShape()
-                .stroke(appearance.color.opacity(ringOpacity), style: style)
+                .stroke(content, style: style)
                 .frame(width: diameter, height: diameter)
         }
     }
@@ -738,22 +799,63 @@ struct CursorRingView: View {
         )
         let glowEnabled = appearance.isGlowEnabled
         ZStack {
-            // 도넛 채우기 (inner~outer 사이 반투명 fill)
-            if appearance.isRingFillEnabled {
+            // 채움·테두리는 **직교 축**(15회차)이라 조합해 그린다: (채움 fill 레이어) → (테두리 stroke) 순.
+            // fill을 아래, stroke를 위로 깔아 그라디언트/도넛 채움 위에 테두리가 또렷하게 얹힌다.
+
+            // 균일 도넛 채우기 (inner~outer 사이 반투명 fill) — 토글(`isRingFillEnabled`) 독립.
+            // gradient 채움과는 배타(같은 도넛 영역을 겹쳐 칠하면 옅음이 0.18 floor로 뭉개짐) — gradient면 건너뛴다.
+            if appearance.isRingFillEnabled && appearance.fillStyle != .gradient {
                 DonutFillShape(innerDiameter: innerSize, ringShape: appearance.shape)
                     .fill(appearance.color.opacity(appearance.opacity * 0.18), style: FillStyle(eoFill: true))
                     .frame(width: appearance.size, height: appearance.size)
             }
-            // 안쪽 링 (반투명)
-            if appearance.hasInnerRing {
-                ringShape(diameter: innerSize, style: innerStrokeStyle, ringOpacity: appearance.opacity * 0.32)
+            // [gradient 채움] 동심 도넛 밴드 — 바깥 진함 → 안쪽 옅음, 중심 투명, 모양 외곽선을 정확히 따라감.
+            if appearance.fillStyle == .gradient {
+                gradientDonutBands
             }
-            // 바깥 링 (불투명)
-            ringShape(diameter: appearance.size, style: strokeStyle, ringOpacity: appearance.opacity)
+            // 안쪽 링 (반투명) — 단색.
+            if appearance.hasInnerRing {
+                ringShape(diameter: innerSize, style: innerStrokeStyle,
+                          content: AnyShapeStyle(appearance.color.opacity(appearance.opacity * 0.32)))
+            }
+            // 바깥 링 테두리 — 채움과 무관하게 **항상** borderStyle(실선/점선/도트)대로 그린다.
+            ringShape(diameter: appearance.size, style: strokeStyle,
+                      content: AnyShapeStyle(appearance.color.opacity(appearance.opacity)))
+            // [radialTicks 채움] 방사 눈금 — 전 모양(원/둥근사각형/둥근마름모/둥근육각형)에 적용.
+            // 개수는 둘레 비례(tickCount(forOuterRadius:spacing:))라 링이 커지면 눈금 간격이 일정하게 유지된다(15회차).
+            // 눈금 바깥 끝이 모양 외곽선에 닿도록 outlineRadius가 모양별 반경을 준다(cornerRadius=size×0.28는 squircle용).
+            if appearance.fillStyle == .radialTicks {
+                RadialTicksShape(count: RingFillGeometry.tickCount(forOuterRadius: appearance.size / 2,
+                                                                  spacing: Tokens.RingFill.tickSpacing,
+                                                                  minCount: Tokens.RingFill.tickCountMin,
+                                                                  maxCount: Tokens.RingFill.tickCountMax),
+                                 length: appearance.size * Tokens.RingFill.tickLengthFactor,
+                                 shape: appearance.shape,
+                                 cornerRadius: appearance.size * 0.28)
+                    .stroke(appearance.color.opacity(appearance.opacity),
+                            style: StrokeStyle(lineWidth: appearance.borderWeight.lineWidth * Tokens.RingFill.tickWidthFactor,
+                                               lineCap: .round))
+                    .frame(width: appearance.size, height: appearance.size)
+            }
         }
         .shadow(color: glowEnabled ? appearance.color.opacity(Self.glowLayerOpacity(coefficient: Tokens.Glow.opacityInner, ringOpacity: appearance.opacity, glowMultiplier: glowM, intensity: gi)) : .clear, radius: glowEnabled ? glowBase * Tokens.Glow.radiusInner * g : 0)
         .shadow(color: glowEnabled ? appearance.color.opacity(Self.glowLayerOpacity(coefficient: Tokens.Glow.opacityMid, ringOpacity: appearance.opacity, glowMultiplier: glowM, intensity: gi)) : .clear, radius: glowEnabled ? glowBase * Tokens.Glow.radiusMid * g : 0)
         .shadow(color: glowEnabled ? appearance.color.opacity(Self.glowLayerOpacity(coefficient: Tokens.Glow.opacityOuter, ringOpacity: appearance.opacity, glowMultiplier: glowM, intensity: gi)) : .clear, radius: glowEnabled ? glowBase * Tokens.Glow.radiusOuter * g : 0)
+        // 글로우가 링 **안쪽 빈 공간**을 채우지 않게 중심 구멍을 뚫는다(destinationOut). shadow는 스트로크에서
+        // 안쪽으로도 번져 링 내부를 채우므로, 링 모양을 따르는 중심 구멍을 파낸다 — 바깥쪽(링 밖) 번짐은 유지.
+        // 구멍 지름은 순수함수 glowInnerHoleDiameter(안쪽 장식 링이 있으면 그 링을 온전히 남기도록 안쪽 끝까지).
+        // 도넛 채움/gradient(innerSize/2 바깥)은 구멍 밖이라 보존된다. compositingGroup으로 blend를 이 뷰에 격리.
+        .overlay {
+            let holeDiameter = RingFillGeometry.glowInnerHoleDiameter(
+                innerSize: innerSize,
+                hasInnerRing: appearance.hasInnerRing,
+                innerStrokeWidth: appearance.borderWeight.lineWidth * 0.55)   // innerStrokeStyle와 동일 계수
+            appearance.shape.anyShape
+                .fill(Color.black)
+                .frame(width: holeDiameter, height: holeDiameter)
+                .blendMode(.destinationOut)
+        }
+        .compositingGroup()
         .scaleEffect(x: stretch.x, y: stretch.y)
         .rotationEffect(motion.isDragging ? Angle(radians: motion.dragAngle) : .zero)
         .scaleEffect(motion.clickScale)
