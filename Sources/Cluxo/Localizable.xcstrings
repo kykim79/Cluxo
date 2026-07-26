@@ -1266,6 +1266,36 @@
         }
       }
     },
+    "버튼 뗄 때 표시": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show on release"
+          }
+        }
+      }
+    },
+    "클릭 효과": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click Effects"
+          }
+        }
+      }
+    },
+    "클릭 파동을 버튼 누를 때가 아니라 뗄 때 표시합니다. 누른 채 드래그하면 효과를 내지 않아 순수 클릭만 강조됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows the click ripple when you release the button instead of when you press it. Dragging while held produces no effect, so only genuine clicks are highlighted."
+          }
+        }
+      }
+    },
     "드래그각도": {
       "localizations": {
         "en": {

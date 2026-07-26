@@ -29,6 +29,9 @@ final class CursorSettings: ObservableObject {
     @Persisted("idleTimeout", default: 3.0, debounce: 0.3) var idleTimeout: TimeInterval
     @Persisted("scrollIndicator", default: true) var isScrollIndicatorEnabled: Bool
     @Persisted("rightClickUsesRingColor", default: false) var rightClickUsesRingColor: Bool
+    /// 클릭 파동을 mouse-down(누를 때)이 아니라 mouse-up(뗄 때) 표시. 기본 false = 기존 즉시 표시 동작.
+    /// ON이면 누른 지점↔뗀 지점 이동이 deadband 초과인 드래그는 효과를 생략하고 순수 클릭(제자리)만 강조한다.
+    @Persisted("clickEffectOnRelease", default: false) var clickEffectOnRelease: Bool
     @Persisted("autoEnableOnRecording", default: false) var autoEnableOnRecording: Bool
     @Persisted("magnifierZoom", default: 2.0, debounce: 0.3) var magnifierZoom: Double
     @Persisted("magnifierSize", default: CGFloat(200), debounce: 0.3) var magnifierSize: CGFloat

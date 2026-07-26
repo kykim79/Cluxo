@@ -12,6 +12,10 @@ class MouseEventMonitor {
     nonisolated(unsafe) var isDrawingModeActive: Bool = false
     var onDrawingDrag: ((CGPoint) -> Void)?      // leftMouseDragged in drawing mode (Quartz 좌표)
     var onDrawingRelease: ((CGPoint) -> Void)?   // leftMouseUp in drawing mode
+    /// 클릭 파동을 mouse-up(버튼 뗄 때) 시점에 낼지 — false(기본)면 mouseDown 즉시 발화.
+    /// true면 down에서 press를 기록해두고 up에서 드래그(=deadband 초과 이동)가 아닐 때만 발화한다.
+    /// main에서 갱신 (한 워드 Bool read), 단일 Bool라 race tolerated.
+    nonisolated(unsafe) var clickEffectOnRelease: Bool = false
     var onRightClick: ((CGPoint) -> Void)?
     var onMiddleClick: ((CGPoint) -> Void)?       // 휠 클릭 (button 2)
     var onShake: ((CGPoint) -> Void)?
@@ -61,6 +65,21 @@ class MouseEventMonitor {
     private var inDrag: Bool = false
     private var lastDragPos: CGPoint = .zero
     private var lastDragTime: TimeInterval = 0
+
+    // mouse-up 클릭 효과 모드 — leftMouseDown에서 press 정보를 담아뒀다가 leftMouseUp에서
+    // 드래그 여부(down↔up 이동거리)로 발화/생략을 판정한다. (기본 mouse-down 모드에선 미사용.)
+    private var leftPressPending = false
+    private var leftPressStart: CGPoint = .zero
+    private var leftPressWasDouble = false
+
+    /// 클릭이냐 드래그냐 — press(down)와 release(up) 좌표의 이동거리가 deadband 이하면 클릭(true),
+    /// 초과면 드래그(false). mouse-up 클릭 효과 모드에서 제자리 클릭만 강조하고 드래그는 생략하기 위한 판정.
+    /// 두 점은 같은 좌표계여야 한다(호출부는 Quartz `event.location`를 그대로 넘긴다) — 거리만 쓰므로 원점 무관.
+    static func isStationaryClick(from press: CGPoint, to release: CGPoint, deadband: CGFloat) -> Bool {
+        let dx = release.x - press.x
+        let dy = release.y - press.y
+        return (dx * dx + dy * dy) <= (deadband * deadband)
+    }
 
 
     func start() {
@@ -174,7 +193,18 @@ class MouseEventMonitor {
                         m.radialDidDrag = false
                         return nil
                     }
-                    DispatchQueue.main.async { m.onLeftClick?(loc, isDouble) }
+                    // 클릭 효과 발생 시점 분기:
+                    //  - mouse-down 모드(기본): 지금 즉시 발화.
+                    //  - mouse-up 모드: press만 기록하고 leftMouseUp에서 드래그가 아니면 그때 발화.
+                    // 그리기 모드는 down에서 hit-test/도형 시작이 일어나야 하므로 항상 즉시 발화한다
+                    // (onLeftClick 핸들러가 drawing 분기를 자체 처리 — 여기서 미루면 그리기가 멈춘다).
+                    if m.clickEffectOnRelease && !m.isDrawingModeActive {
+                        m.leftPressPending = true
+                        m.leftPressStart = loc
+                        m.leftPressWasDouble = isDouble
+                    } else {
+                        DispatchQueue.main.async { m.onLeftClick?(loc, isDouble) }
+                    }
                     // Long-press 트리거 — 라디얼 메뉴 미활성 + 그리기 미활성일 때만 timer 시작
                     if m.canStartLongPress {
                         m.longPressStartPos = loc
@@ -202,6 +232,19 @@ class MouseEventMonitor {
                             DispatchQueue.main.async { m.onLeftClick?(m.radialPressStart, false) }
                         }
                         return nil
+                    }
+                    // mouse-up 클릭 효과 모드 — down에서 미뤄둔 클릭을 여기서 판정해 발화한다.
+                    // 제자리(deadband 이하)면 클릭으로 보고 발화, 드래그면 생략(순수 클릭만 강조).
+                    // radial 활성 시(long-press로 열렸을 수 있음)엔 발화 안 함 — 메뉴 클릭으로 오라우팅 방지.
+                    // double 여부는 down에서 기록한 값을 그대로 쓴다(up 이벤트의 clickState는 신뢰 애매).
+                    if m.leftPressPending {
+                        m.leftPressPending = false
+                        if !m.shouldConsumeLeftClick
+                            && MouseEventMonitor.isStationaryClick(from: m.leftPressStart, to: loc,
+                                                                   deadband: Tokens.Interaction.dragDeadband) {
+                            let wasDouble = m.leftPressWasDouble
+                            DispatchQueue.main.async { m.onLeftClick?(loc, wasDouble) }
+                        }
                     }
                     // Long-press timer 살아있으면 cancel — 사용자가 threshold 전에 손 뗌 = 짧은 클릭
                     if let work = m.longPressWorkItem {

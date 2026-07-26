@@ -372,6 +372,11 @@ private struct EffectsTab: View {
                     }
                 }
 
+                PrefSection(label: "클릭 효과") {
+                    Toggle("버튼 뗄 때 표시", isOn: $settings.clickEffectOnRelease)
+                    desc("클릭 파동을 버튼 누를 때가 아니라 뗄 때 표시합니다. 누른 채 드래그하면 효과를 내지 않아 순수 클릭만 강조됩니다.")
+                }
+
                 PrefSection(label: "드래그 효과") {
                     Toggle("드래그 앵커 라인", isOn: $settings.isAnchoredLineEnabled)
                     desc("100pt 또는 1초 이상 드래그 시 시작점에서 cursor까지 점선 표시. 영역 선택 시연에 유용.")

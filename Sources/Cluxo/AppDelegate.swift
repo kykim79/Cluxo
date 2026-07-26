@@ -123,6 +123,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var trackpadGestureCancellable: AnyCancellable?
     private var autoKeystrokeCancellable: AnyCancellable?
     private var shakeSensitivityCancellable: AnyCancellable?
+    private var clickEffectTimingCancellable: AnyCancellable?
 
     // 가장 최근 트랙패드 swipe 발생 시점 (gesture detect 시점, fire 시점 아님).
     // polling이 자기 firedAt < latestSwipeFiredAt이면 stale (=더 새 swipe 이미 있음) → skip.
@@ -347,6 +348,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] in
                 guard let self else { return }
                 self.monitor?.shakeRequiredDirChanges = self.settings.shakeSensitivity.requiredDirChanges
+            }
+
+        // 클릭 효과 표시 시점(mouse-down/up) 변경 시 monitor에 즉시 반영.
+        clickEffectTimingCancellable = settings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in
+                guard let self else { return }
+                self.monitor?.clickEffectOnRelease = self.settings.clickEffectOnRelease
             }
 
         // 레이저 포인터 활성 시 시스템 cursor 숨김 — 빨간 점만 보이게(자연스러운 레이저 느낌).
@@ -837,6 +846,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if monitor == nil {
             monitor = MouseEventMonitor()
             monitor?.shakeRequiredDirChanges = settings.shakeSensitivity.requiredDirChanges
+            monitor?.clickEffectOnRelease = settings.clickEffectOnRelease
 
             monitor?.onMouseMove = { [weak self] pos in
                 self?.handleMouseMove(pos)

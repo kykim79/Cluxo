@@ -172,8 +172,9 @@ enum Tokens {
         static var canvasSize: CGFloat { subSubOuter * 2 + 40 }
         /// 좌클릭 hold로 라디얼 메뉴 열리는 시간 임계 — 일반 클릭과 구분되는 최소 시간
         static let longPressDuration: TimeInterval = 0.5
-        /// hold 중 허용되는 cursor 이동 거리 — 초과 시 드래그로 간주, long-press cancel
-        static let longPressDeadband: CGFloat = 5
+        /// hold 중 허용되는 cursor 이동 거리 — 초과 시 드래그로 간주, long-press cancel.
+        /// 값은 `Interaction.dragDeadband`와 단일 출처를 공유한다(같은 물리 임계값 — 아래 참고).
+        static let longPressDeadband: CGFloat = Interaction.dragDeadband
         /// 항목 위에 머무른(dwell) 지 이 시간이 지나면 하단에 설명 표시. 선택이 바뀌면 리셋.
         static let dwellDelay: TimeInterval = 0.6
 
@@ -223,6 +224,16 @@ enum Tokens {
 
         /// tint가 밝은 wedge(current/selected)에 얹는 라벨 색. 흰 라벨은 여기서 보이지 않는다.
         static let labelOnLight = Color.black.opacity(0.88)
+    }
+
+    // MARK: Interaction — 클릭/드래그 등 포인터 제스처 판정 임계값 (시각값이 아닌 입력 임계)
+
+    enum Interaction {
+        /// press↔release 이동이 이 값 이하면 "제자리 클릭", 초과면 "드래그"로 본다.
+        /// 라디얼 long-press cancel(`Radial.longPressDeadband`)과 mouse-up 클릭 효과의
+        /// 클릭/드래그 구분이 같은 물리 임계값이라 단일 출처로 공유한다. 두 용도의 민감도를
+        /// 나중에 분리해야 하면 그때 별도 토큰으로 쪼갠다(현재는 의도된 결합).
+        static let dragDeadband: CGFloat = 5
     }
 
     // MARK: Radius — corner radius 스케일
