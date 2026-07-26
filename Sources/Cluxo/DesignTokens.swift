@@ -244,6 +244,32 @@ enum Tokens {
         static let gradientEdgeOpacity: Double = 0.15
     }
 
+    // MARK: Spotlight — 커서 주변 조명(밝은 영역이 링 모양을 따라감)
+
+    /// 스포트라이트 밝은 영역이 **커서 링 모양**(`CursorSettings.RingShape`)을 따라가게 하는 렌더 상수(16회차).
+    /// 색은 `Surface.dim`, 반경·경계 부드러움(`edgeSoftness`)은 사용자 설정이라 토큰이 아니다 — 여기 두 값은
+    /// **모양 컷아웃(원 외)** 의 gaussian 페더를 원형 경로(`.radialGradient`)와 같은 밴드로 맞추는 계수다.
+    ///
+    /// **왜 원과 다른 경로인가:** 원은 `Canvas` + `.radialGradient`(원형 동심 램프)로 정확히 표현되지만,
+    /// 마름모·육각형·둥근사각형에서는 램프가 모양 외곽선을 안 따라간다(`RingFill.gradient`가 15회차에
+    /// 겪은 것과 같은 원형 전용 한계). 모양은 dim 위에 **그 모양을 `destinationOut`으로 뚫고**, 뚫는
+    /// 레이어에 gaussian `blur`를 걸어 페더를 만든다 — 임의 모양에 진짜 소프트 경계가 나오고 GPU(CALayer
+    /// 필터) 가속이다. 원은 기존 경로를 그대로 둬 **무회귀**(가장 흔한 기본 모양의 60Hz 비용도 불변).
+    ///
+    /// **두 값은 함께 움직인다(불변식):** 페더 폭 `f`에 대해 컷아웃 반지름 = `core + f·featherCenterFraction`,
+    /// gaussian σ = `f·featherBlurFactor`. 스텝 엣지는 ±2σ에 걸쳐 번지므로 **밝은 영역 끝 = core**,
+    /// **완전 dim 시작 = core + f** 가 되어 원형 경로의 밴드 `[core, core+f]`와 정확히 일치한다.
+    /// 한쪽만 바꾸면 밴드가 어긋난다 — 순수함수 `SpotlightView.cutoutDiameter`/`cutoutBlurRadius`와
+    /// 불변식 테스트(`SpotlightShapeTests`)가 이 관계를 지킨다.
+    enum Spotlight {
+        /// 모양 컷아웃 외곽선을 페이드 밴드의 **중심**에 둔다 — 반지름 = core + feather × 이 값.
+        /// 0.5 = 밴드 정중앙(안쪽 절반은 밝게, 바깥 절반은 dim으로). 기하 상수(디자인 튜닝 수치 아님).
+        static let featherCenterFraction: CGFloat = 0.5
+        /// gaussian blur σ = feather × 이 값. 스텝 엣지가 ±2σ에 번지므로 0.25면 밴드 폭 = feather.
+        /// (`featherCenterFraction`과 짝 — 위 불변식 참고.) 기하 상수(디자인 튜닝 수치 아님).
+        static let featherBlurFactor: CGFloat = 0.25
+    }
+
     // MARK: Motion — DESIGN.md 모션 토큰의 Swift Animation 매핑
 
     enum Motion {

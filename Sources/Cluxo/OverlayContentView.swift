@@ -30,10 +30,12 @@ struct OverlayContentView: View {
     var body: some View {
         ZStack {
             // 스포트라이트 — Mousepose 스타일. 항상 마운트하고 isActive로 dim 밝기·반경을 함께 보간:
-            // 켤 때 서서히 어두워지며 원이 확장, 끌 때 서서히 밝아지며 수축. (끌 때 애니를 보려면 항상 마운트)
+            // 켤 때 서서히 어두워지며 확장, 끌 때 서서히 밝아지며 수축. (끌 때 애니를 보려면 항상 마운트)
+            // 밝은 영역은 별도 설정 없이 커서 링 모양(settings.ringShape)을 그대로 따라간다.
             SpotlightView(position: localPos, radius: settings.spotlightRadius,
                           isActive: runtime.isSpotlightActive, cursorOnScreen: cursorOnScreen,
-                          edgeSoftness: settings.spotlightEdgeSoftness)
+                          edgeSoftness: settings.spotlightEdgeSoftness,
+                          shape: settings.ringShape)
 
             // 커서 경로 효과 — 트레일/코멧 배타(TrailMode). 좌표 변환은 TrailCanvas 내부에서
             // (body 재계산 시 매번 filter+map 회피)
@@ -325,12 +327,26 @@ struct OverlayContentView: View {
 
 // MARK: - 스포트라이트
 
+/// 커서 주변만 밝히고 나머지를 어둡게 덮는 무대 조명. 밝은 영역은 **커서 링 모양**(`shape`)을 따라간다(16회차).
+///
+/// **모양별 두 렌더 경로** (`Tokens.Spotlight` 주석에 근거 상세):
+/// - `.circle` — 기존 `Canvas` + `.radialGradient` 그대로. 원형 동심 램프가 원을 정확히 표현하므로
+///   **무회귀**이고, 가장 흔한 기본 모양에서 offscreen blur 비용도 지지 않는다.
+/// - 그 외 — 전체 dim 위에 `shape.anyShape`를 `destinationOut`으로 뚫고, 뚫는 레이어에 gaussian
+///   `blur`를 걸어 페더를 만든다. radialGradient는 원형 램프라 마름모·육각형 외곽선을 못 따라가고
+///   (`RingFill.gradient`의 15회차 한계와 동일), Canvas에서 동심 path를 N겹 겹치는 근사는 밴딩이
+///   남는다. 뷰 합성 + blur는 임의 모양에 진짜 소프트 경계를 주고 CALayer 필터라 GPU 가속이다
+///   (`CursorRingView` 글로우 중심 구멍이 쓰는 것과 같은 검증된 destinationOut 합성 패턴).
+///
+/// 두 경로의 페이드 밴드는 `[core, core+feather]`로 **일치**한다 — 순수함수(`coreRadius`/`featherWidth`/
+/// `gradient*`/`cutout*`)가 공유 기하를 계산하고 View는 호출만 한다(unit test: `SpotlightShapeTests`).
 struct SpotlightView: View {
     let position: CGPoint
     let radius: CGFloat
     let isActive: Bool
     let cursorOnScreen: Bool
     let edgeSoftness: CGFloat   // 0=선명한 경계, 1=중심부터 fade(매우 부드러움)
+    let shape: CursorSettings.RingShape   // 밝은 영역이 따라갈 커서 링 모양 (설정 `ringShape` 그대로)
 
     // Mousepose식 부드러운 등장/퇴장. phase(0…1)가 dim 밝기와 반경을 함께 스케일한다.
     // Canvas는 withAnimation @State 보간을 매 프레임 redraw하지 않으므로, Timer로 phase @State를
@@ -342,6 +358,25 @@ struct SpotlightView: View {
     private var duration: Double { Tokens.Motion.easeLongDuration }
 
     var body: some View {
+        // 애니메이션 훅은 **컨테이너**에 단다 — 모양이 바뀌어 자식 뷰가 교체돼도 onAppear가 다시 불려
+        // phase가 튀지 않게(기존 등장/퇴장 동작 보존).
+        ZStack {
+            if shape == .circle {
+                circleCutout            // 무회귀 경로 — 항상 마운트(끌 때 애니를 보려면)
+            } else if phase > 0.001 {
+                shapedCutout            // 꺼진 상태에선 언마운트 — 전체화면 compositingGroup 비용 회피
+            }
+        }
+        .onAppear { phase = isActive ? 1 : 0 }
+        .onChange(of: isActive) { active in animate(to: active ? 1 : 0) }
+        .onDisappear { animTimer?.invalidate() }
+    }
+
+    /// [circle] 어두운 영역을 radialGradient로 직접 그린다 — 중심(코어)은 투명(밝음), 바깥으로 갈수록 dim.
+    /// 코어(radius)는 완전히 밝게 유지하고 edgeSoftness만큼 바깥으로 fade를 확장 → 경계가 깃털처럼 번진다.
+    /// (.clear blendMode로 "뚫는" 방식은 **Canvas에서** 중간 알파가 부드럽게 안 나와서 직접 그림.
+    /// 아래 `shapedCutout`은 Canvas가 아니라 뷰 합성이라 이 제약을 받지 않는다.)
+    private var circleCutout: some View {
         Canvas { context, size in
             guard phase > 0.001 else { return }   // 꺼진 상태 — 아무것도 그리지 않음
             let dimColor = Tokens.Surface.dim.opacity(Double(phase))
@@ -350,13 +385,10 @@ struct SpotlightView: View {
                 context.fill(full, with: .color(dimColor))
                 return
             }
-            // 어두운 영역을 radialGradient로 직접 그린다 — 중심(코어)은 투명(밝음), 바깥으로 갈수록 dim.
-            // 코어(radius)는 완전히 밝게 유지하고 edgeSoftness만큼 바깥으로 fade를 확장 → 경계가 깃털처럼
-            // 번진다. (.clear blendMode로 "뚫는" 방식은 Canvas에서 중간 알파가 부드럽게 안 나와서 직접 그림.)
-            let coreR = radius * phase
-            let featherR = radius * edgeSoftness * phase
-            let outerR = max(coreR + featherR, 0.1)
-            let coreLoc = max(0, min(0.999, coreR / outerR))   // 코어까지 완전 투명, 그 밖은 dim으로 fade
+            let coreR = Self.coreRadius(radius: radius, phase: phase)
+            let featherR = Self.featherWidth(radius: radius, edgeSoftness: edgeSoftness, phase: phase)
+            let outerR = Self.gradientOuterRadius(coreRadius: coreR, featherWidth: featherR)
+            let coreLoc = Self.gradientCoreLocation(coreRadius: coreR, featherWidth: featherR)
             context.fill(
                 full,
                 with: .radialGradient(
@@ -370,9 +402,30 @@ struct SpotlightView: View {
             )
             // radialGradient는 endRadius 밖을 마지막 stop(dimColor)으로 채우므로 화면 전체가 어두워진다.
         }
-        .onAppear { phase = isActive ? 1 : 0 }
-        .onChange(of: isActive) { active in animate(to: active ? 1 : 0) }
-        .onDisappear { animTimer?.invalidate() }
+    }
+
+    /// [circle 외] 전체 dim 위에 링 모양을 `destinationOut`으로 뚫는다 — 결과 알파 = dim×(1−모양알파)라
+    /// 모양 안쪽은 완전히 밝고 경계는 blur가 만든 gaussian 램프로 dim에 녹는다.
+    ///
+    /// **60Hz 주의:** `blur`는 컷아웃 **모양 프레임**(2r 남짓)에만 걸고 그 뒤에 `position`한다 —
+    /// 순서를 뒤집으면 전체화면 레이어를 매 프레임 블러하게 된다. 커서 이동 시 바뀌는 건 위치뿐이라
+    /// blur 결과는 CALayer가 재사용한다. dim은 단색 Rectangle이라 비용이 사실상 없다.
+    private var shapedCutout: some View {
+        let coreR = Self.coreRadius(radius: radius, phase: phase)
+        let featherR = Self.featherWidth(radius: radius, edgeSoftness: edgeSoftness, phase: phase)
+        let diameter = Self.cutoutDiameter(coreRadius: coreR, featherWidth: featherR)
+        return ZStack {
+            Rectangle().fill(Tokens.Surface.dim.opacity(Double(phase)))
+            if cursorOnScreen {   // 커서가 화면 밖이면 뚫지 않고 전체 dim만
+                shape.anyShape
+                    .fill(Color.black)   // destinationOut은 알파만 쓰므로 색은 무관 — 글로우 구멍과 동일
+                    .frame(width: diameter, height: diameter)
+                    .blur(radius: Self.cutoutBlurRadius(featherWidth: featherR))
+                    .position(position)
+                    .blendMode(.destinationOut)
+            }
+        }
+        .compositingGroup()   // blend를 이 뷰에 격리 (아래 깔린 바탕화면까지 뚫지 않게)
     }
 
     /// phase를 target까지 easeInOut으로 보간. ~60fps Timer로 @State를 갱신해 Canvas를 redraw.
@@ -390,6 +443,50 @@ struct SpotlightView: View {
         // .common 모드 — 메뉴 트래킹·드래그 중에도 애니메이션이 멈추지 않게.
         RunLoop.main.add(timer, forMode: .common)
         animTimer = timer
+    }
+}
+
+// MARK: - 스포트라이트 순수 기하 (모양 무관 공유 + 모양 컷아웃)
+//
+// 두 렌더 경로(원=radialGradient / 그 외=blur 컷아웃)가 **같은 페이드 밴드** `[core, core+feather]`를
+// 쓰도록 기하를 한 곳에 모은다. GUI 없이 unit test 가능(`SpotlightShapeTests`).
+// (cluxo-swift-patterns: 계산은 static func으로 빼고 View는 호출만 한다.)
+extension SpotlightView {
+
+    /// **완전히 밝은** 코어 반지름 — 사용자 반경을 등장/퇴장 `phase`로 스케일. 방어: 음수·1 초과 clamp.
+    static func coreRadius(radius: CGFloat, phase: CGFloat) -> CGFloat {
+        max(0, radius) * max(0, min(1, phase))
+    }
+
+    /// 코어 바깥으로 dim까지 fade하는 **페더 밴드 폭**. `coreRadius × edgeSoftness`
+    /// (= `radius × edgeSoftness × phase` — 기존 식과 동일). 방어: edgeSoftness `[0,1]` clamp.
+    static func featherWidth(radius: CGFloat, edgeSoftness: CGFloat, phase: CGFloat) -> CGFloat {
+        coreRadius(radius: radius, phase: phase) * max(0, min(1, edgeSoftness))
+    }
+
+    /// [circle] `.radialGradient`의 `endRadius` — 밴드 바깥 끝(`core + feather`). 0 나눗셈 방어로 하한 0.1.
+    static func gradientOuterRadius(coreRadius: CGFloat, featherWidth: CGFloat) -> CGFloat {
+        max(coreRadius + featherWidth, 0.1)
+    }
+
+    /// [circle] 코어 stop의 정규화 위치(0…0.999) — 여기까지 완전 투명, 그 밖은 dim으로 fade.
+    /// `edgeSoftness = 0`이면 1.0이 되어 stop이 겹치므로 0.999로 clamp(선명한 경계).
+    static func gradientCoreLocation(coreRadius: CGFloat, featherWidth: CGFloat) -> CGFloat {
+        let outer = gradientOuterRadius(coreRadius: coreRadius, featherWidth: featherWidth)
+        return max(0, min(0.999, coreRadius / outer))
+    }
+
+    /// [circle 외] `destinationOut`으로 뚫을 모양의 **지름**. 모양 외곽선을 페이드 밴드 **중심**에 둔다:
+    /// 반지름 = `core + feather × Tokens.Spotlight.featherCenterFraction`. blur가 이 외곽선을 양쪽으로
+    /// 번지게 하므로 밝은 끝이 `core`, dim 시작이 `core + feather`가 된다(`cutoutBlurRadius`와 짝).
+    static func cutoutDiameter(coreRadius: CGFloat, featherWidth: CGFloat) -> CGFloat {
+        2 * max(0, coreRadius + max(0, featherWidth) * Tokens.Spotlight.featherCenterFraction)
+    }
+
+    /// [circle 외] 컷아웃 레이어 gaussian blur 반경(σ) = `feather × Tokens.Spotlight.featherBlurFactor`.
+    /// 스텝 엣지는 ±2σ에 걸쳐 번지므로 밴드 폭이 정확히 `feather`가 된다. softness 0이면 0 → 선명한 경계.
+    static func cutoutBlurRadius(featherWidth: CGFloat) -> CGFloat {
+        max(0, featherWidth) * Tokens.Spotlight.featherBlurFactor
     }
 }
 
