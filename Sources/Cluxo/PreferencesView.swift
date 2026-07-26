@@ -374,7 +374,45 @@ private struct EffectsTab: View {
 
                 PrefSection(label: "클릭 효과") {
                     Toggle("버튼 뗄 때 표시", isOn: $settings.clickEffectOnRelease)
-                    desc("클릭 파동을 버튼 누를 때가 아니라 뗄 때 표시합니다. 누른 채 드래그하면 효과를 내지 않아 순수 클릭만 강조됩니다.")
+                    desc("누를 때 커서 링이 반응하고 뗄 때 원래대로 돌아옵니다. 누른 채 드래그하면 효과를 내지 않아 순수 클릭만 강조됩니다.")
+
+                    if settings.clickEffectOnRelease {
+                        Picker("표현 방식", selection: $settings.clickReleaseStyle) {
+                            ForEach(CursorSettings.ClickReleaseStyle.allCases) { s in
+                                Text(s.label).tag(s)
+                            }
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        desc("링 축소·확대는 누를 때 링이 수축했다 뗄 때 확장하며 튕겨 나옵니다. 기울임은 누를 때 링이 문처럼 기울어 열리고 뗄 때 닫힙니다. 둘 중 하나만 적용됩니다.")
+
+                        // 선택된 스타일에 맞는 조절만 노출 — scale이면 강도, tilt이면 방향+각도.
+                        switch settings.clickReleaseStyle {
+                        case .scale:
+                            HStack {
+                                Text("강도")
+                                Slider(value: $settings.clickReleaseScaleIntensity, in: 0...1, step: 0.05)
+                                Text(String(format: "%.0f%%", settings.clickReleaseScaleIntensity * 100))
+                                    .monospacedDigit().frame(width: 44, alignment: .trailing)
+                            }
+                            desc("약하면 살짝 눌렸다 놓이고, 강하면 깊이 수축했다 크게 튀어나옵니다.")
+                        case .tilt:
+                            Picker("방향", selection: $settings.clickReleaseTiltAxis) {
+                                ForEach(CursorSettings.ClickReleaseTiltAxis.allCases) { a in
+                                    Text(a.label).tag(a)
+                                }
+                            }
+                            .pickerStyle(.segmented).labelsHidden()
+                            desc("좌우는 문처럼 세로축으로, 상하는 가로축으로 기웁니다.")
+                            HStack {
+                                Text("각도")
+                                Slider(value: $settings.clickReleaseTiltAngle,
+                                       in: Tokens.Tilt.pressSwingMin...Tokens.Tilt.pressSwingMax, step: 5)
+                                Text(String(format: "%.0f°", settings.clickReleaseTiltAngle))
+                                    .monospacedDigit().frame(width: 44, alignment: .trailing)
+                            }
+                            desc("클수록 더 많이 기울어 열립니다.")
+                        }
+                    }
                 }
 
                 PrefSection(label: "드래그 효과") {

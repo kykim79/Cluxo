@@ -96,20 +96,33 @@ enum Tokens {
 
     // MARK: Tilt — 커서 링 3D 기울기 (rotation3DEffect)
 
-    /// 링을 x축으로 기울여 "바닥에 누운 원"처럼 보이게 하는 3D 효과의 각도·원근 스케일.
+    /// 링을 기울여 3D로 보이게 하는 rotation3DEffect의 각도·원근 스케일. **두 축**을 다룬다:
     ///
-    ///   totalTilt = warp(설정 ON이면 32°, OFF면 0°) + click(0° → 18°/28° → 0°)
+    ///   X축(위아래): totalTilt = warp(설정 ON이면 32°, OFF면 0°). 여기에 "버튼 뗄 때" tilt 스타일이 상하
+    ///                방향일 때 press 열림 각도(pressSwing)가 별개 채널(`ringClickTiltX`)로 얹힐 수 있다.
+    ///   Y축(좌우)  : pressSwing — "버튼 뗄 때" tilt 스타일의 여닫이 press (0° → 기본 45° 유지 → 0°, 10~90° 조절)
     ///
-    /// totalTilt가 (사실상) 0이면 rotation3DEffect를 적용하지 않는다 — 고스트 잔상 완화책.
-    /// 가설·미해결 사항은 `RingTilt`(OverlayContentView.swift)와 DESIGN.md "Tilt" 참고.
+    /// 두 축은 `RingTilt` 모디파이어를 **각각 하나씩** 걸어 독립 epsilon 게이팅한다(perspective·
+    /// activationEpsilon은 두 축이 공유). totalTilt/pressSwing이 (사실상) 0이면 그 축의 rotation3DEffect를
+    /// 적용하지 않는다 — 고스트 잔상 완화책. 가설·미해결 사항은 `RingTilt`(OverlayContentView.swift)와
+    /// DESIGN.md "Tilt" 참고.
     enum Tilt {
-        /// 원근 왜곡 설정 ON일 때 링에 상시 적용되는 기울기. 클릭 틸트와 합산된다.
+        /// [X축] 원근 왜곡 설정 ON일 때 링에 상시 적용되는 기울기. (구 젤리 클릭 틸트 `click`/`doubleClick`은
+        /// 2026-07-26 기본 클릭 틸트 제거로 사라졌다 — 이제 totalTilt은 warp만.)
         static let warp: Double = 32
-        /// 단일 클릭 시 순간 기울기 (젤리 피드백).
-        static let click: Double = 18
-        /// 더블클릭 — 단일보다 깊게 눌린 느낌.
-        static let doubleClick: Double = 28
-        /// rotation3DEffect의 원근 강도. 낮을수록 왜곡이 약하다(0 = 직교 투영).
+        /// [Y/X축] 여닫이 press 열림 각도의 **기본값** — "버튼 뗄 때"(clickReleaseStyle == .tilt) press에서
+        /// 링이 문처럼 열리는 각도(누를 때 이 각도로 열려 유지, 뗄 때 0°로 닫힘). 사용자가 조절 슬라이더로
+        /// `pressSwingMin`~`pressSwingMax` 범위에서 바꿀 수 있고(`clickReleaseTiltAngle`에 저장), 이 값이
+        /// 그 슬라이더의 기본 지점이다. 45°는 "확실히 열린 문" — warp(32°, 눕힘)를 넘어 문이 크게 열린 느낌.
+        /// 방향(좌우 Y축 / 상하 X축)은 `clickReleaseTiltAxis`가
+        /// 고르며, 어느 축이든 별개 press 채널(`ringClickTiltY`/`ringClickTiltX`)이라 warp과 공존한다.
+        /// perspective·activationEpsilon은 X축과 공유.
+        static let pressSwing: Double = 45
+        /// 여닫이 press 각도 조절 슬라이더의 최소(약)·최대(강). 최소는 "확실히 열림"이 인지되는 하한,
+        /// 최대(90°)는 링이 완전히 옆으로 서는 "활짝 열린 문". warp(32°)를 넘지만 press는 X/Y 별개 채널이라 무방.
+        static let pressSwingMin: Double = 10
+        static let pressSwingMax: Double = 90
+        /// rotation3DEffect의 원근 강도. 낮을수록 왜곡이 약하다(0 = 직교 투영). 두 축 공유.
         static let perspective: CGFloat = 0.3
         /// 3D 레이어를 켤 최소 각도. 스프링이 정확히 0.0에 안착한다는 보장이 없어서
         /// `!= 0` 정확 비교를 쓰면 1e-9 같은 잔여값에 눌러앉아 3D 레이어가 영구 승격될 수 있다.
@@ -151,6 +164,54 @@ enum Tokens {
         static let easeShortDuration: Double = 0.15
         static let easeMediumDuration: Double = 0.30
         static let easeLongDuration: Double = 0.35
+    }
+
+    // MARK: ClickPress — 커서 링 눌림 표현 (mouse-up 클릭 효과 모드)
+
+    /// "버튼 뗄 때 표시"(`clickEffectOnRelease`)일 때, press를 **커서 링 자체**로 표현한다.
+    /// 별도 후광 뷰가 아니라 커서 링을 변형시킨다 (2026-07-26 매체 전환 — 이전 후광 토큰
+    /// `startScale`/`pressHoldScale`/`holdScale`/`opacity`는 매체가 사라져 제거).
+    ///
+    /// 표현 방식은 `CursorSettings.ClickReleaseStyle`로 **배타 택일**한다:
+    ///
+    ///   [scale] press: 링을 수축 배율(<1)로 **수축**시켜 유지 → release: 확장 배율(>1)로 확장 pulse 후 1.0 복귀.
+    ///   [tilt]  press: 링을 좌우/상하 `Tokens.Tilt.pressSwing`로 **기울여 열고** 유지 → release: 0°로 **닫으며** 복귀.
+    ///   drag/취소(공통): 확장·스윙 없이 조용히 rest(scale 1.0 / tilt 0°)로 복귀.
+    ///
+    /// scale 배율은 `ringClickScale`, tilt 각도는 `ringClickTiltX`(상하)/`ringClickTiltY`(좌우) 채널에 실린다 —
+    /// scale과 tilt는 배타라 한 press에 하나만 rest에서 벗어난다. **여닫이 각도는 tilt vocabulary라
+    /// `Tokens.Tilt.pressSwing`에 산다**(warp과 같은 rotation3DEffect 각도 — perspective·activationEpsilon
+    /// 공유). ClickPress에는 scale 채널 값만 둔다.
+    /// 모션은 재사용: 열림·수축·닫힘 `Motion.drag`(물리, 변형이 보이는 속도 — tilt는 열림/닫힘 대칭),
+    /// scale 확장 pulse `Motion.bounce`+`Motion.returnTo`(드래그 snap-back과 동일 패턴),
+    /// 취소 `Motion.easeMedium`(상태 전이). 새 모션 토큰 없음.
+    ///
+    /// **강도 조절(0.5 앵커 piecewise):** scale 스타일의 수축 깊이·확대 정점은 고정값이 아니라 사용자 강도
+    /// (0~1, `clickReleaseScaleIntensity`)로 조절된다. 하나의 강도가 두 배율을 함께 비례 조정한다. 매핑은
+    /// **선형이 아니라 강도 0.5를 고정 앵커로 하는 piecewise 선형**이다 — 범위를 넓혀도 0.5가 항상 legacy
+    /// (수축 0.85 / 확대 1.12)에 고정되도록. 아래 3점(Min/Anchor/Max)이 강도 [0, 0.5, 1]에 대응하고,
+    /// 순수함수 `CursorRuntimeState.scaleTargets(intensity:)`가 [0,0.5]·[0.5,1] 두 구간을 각각 보간한다.
+    /// 기본 강도(`scaleIntensityDefault` 0.5)는 앵커라 기본 동작이 이전과 정확히 동일하다.
+    ///
+    /// **naming = 값 순서(intensity 순서 아님):** press는 강도↑이면 배율↓(더 수축)이라 `pressScaleMin`(0.60)이
+    /// 강한 끝(강도 1), `pressScaleMax`(0.95)가 약한 끝(강도 0)이다. release는 반대로 `releaseScaleMax`(1.30)가
+    /// 강한 끝(강도 1). Anchor(0.85 / 1.12)는 두 구간 모두의 강도 0.5 지점. 항상 press<1, release>1.
+    enum ClickPress {
+        /// [scale] 수축 배율 3점 — 강도 1(강, 가장 깊게 수축)의 `Min`, 강도 0.5(앵커=legacy)의 `Anchor`,
+        /// 강도 0(약, 가장 얕게)의 `Max`. 셋 다 <1이라 어느 강도든 "눌린" 상태가 유지된다. Min이 넓혀진
+        /// 강한 끝(0.60, 더 깊은 수축)이고 Anchor(0.85)는 5회차 legacy를 앵커로 고정한다.
+        static let pressScaleMin: CGFloat = 0.60
+        static let pressScaleAnchor: CGFloat = 0.85
+        static let pressScaleMax: CGFloat = 0.95
+        /// [scale] 뗄 때 확장 pulse 정점 배율 3점 — 강도 0(약)의 `Min`, 강도 0.5(앵커=legacy)의 `Anchor`,
+        /// 강도 1(강, 가장 크게 확장)의 `Max`. 셋 다 >1. Max가 넓혀진 강한 끝(1.30, 더 큰 확대)이고
+        /// Anchor(1.12)는 legacy releaseScale = 드래그 snap-back(endDrag) 확장 정점 리터럴 1.12와 값이 일치한다
+        /// (같은 "손 놓으면 링이 잠깐 확장" 물리 — ClickPress Rule 참조).
+        static let releaseScaleMin: CGFloat = 1.06
+        static let releaseScaleAnchor: CGFloat = 1.12
+        static let releaseScaleMax: CGFloat = 1.30
+        /// [scale] 강도 슬라이더 기본 지점(0~1). 0.5는 piecewise 앵커라 정확히 (0.85/1.12)=legacy가 산출된다.
+        static let scaleIntensityDefault: Double = 0.5
     }
 
     // MARK: Radial — radial menu 거리 스케일

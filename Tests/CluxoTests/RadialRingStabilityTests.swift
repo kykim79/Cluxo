@@ -56,13 +56,13 @@ final class RadialRingStabilityTests: XCTestCase {
         runtime.isCursorVisible = false
         runtime.glowMultiplier = 1.7
         runtime.ringClickScale = 0.75
-        runtime.ringClickTilt = 18
+        runtime.ringClickTiltX = 18
         runtime.isDragging = true
 
         runtime.restoreRingForRadialMenu()
 
         XCTAssertEqual(runtime.ringClickScale, 0.75, "클릭 펄스 진행 상태를 건드리면 안 된다")
-        XCTAssertEqual(runtime.ringClickTilt, 18)
+        XCTAssertEqual(runtime.ringClickTiltX, 18, "진행 중 press 틸트를 건드리면 안 된다")
         XCTAssertTrue(runtime.isDragging)
     }
 

@@ -29,9 +29,21 @@ final class CursorSettings: ObservableObject {
     @Persisted("idleTimeout", default: 3.0, debounce: 0.3) var idleTimeout: TimeInterval
     @Persisted("scrollIndicator", default: true) var isScrollIndicatorEnabled: Bool
     @Persisted("rightClickUsesRingColor", default: false) var rightClickUsesRingColor: Bool
-    /// 클릭 파동을 mouse-down(누를 때)이 아니라 mouse-up(뗄 때) 표시. 기본 false = 기존 즉시 표시 동작.
+    /// 클릭 효과를 mouse-down(누를 때)이 아니라 mouse-up(뗄 때) 표시. **기본 true = 신규 설치 시 ON.**
     /// ON이면 누른 지점↔뗀 지점 이동이 deadband 초과인 드래그는 효과를 생략하고 순수 클릭(제자리)만 강조한다.
-    @Persisted("clickEffectOnRelease", default: false) var clickEffectOnRelease: Bool
+    /// (기존 사용자는 UserDefaults에 저장된 값이 그대로 유지되고, 신규·미설정 사용자만 이 기본값이 적용된다.)
+    @Persisted("clickEffectOnRelease", default: true) var clickEffectOnRelease: Bool
+    /// "버튼 뗄 때 표시" 모드의 표현 방식 — 링 축소·확대(기존) 또는 여닫이 틸트. **배타 택일.**
+    @Persisted("clickReleaseStyle", default: ClickReleaseStyle.scale) var clickReleaseStyle: ClickReleaseStyle
+    /// [scale 스타일] 축소·확대 강도(0~1). 하나의 강도가 수축 깊이·확대 정점을 함께 비례 조정한다.
+    /// 기본 0.5는 legacy 동작(수축 0.85 / 확대 1.12)의 중점. 매핑 범위는 `Tokens.ClickPress`, 변환은
+    /// 순수함수 `CursorRuntimeState.scaleTargets(intensity:)`. 슬라이더라 debounce.
+    @Persisted("clickReleaseScaleIntensity", default: Tokens.ClickPress.scaleIntensityDefault, debounce: 0.3) var clickReleaseScaleIntensity: Double
+    /// [tilt 스타일] 여닫이 회전 축 — 좌우(Y축, 여닫이 문·기존 기본) 또는 상하(X축). 기본 좌우.
+    @Persisted("clickReleaseTiltAxis", default: ClickReleaseTiltAxis.horizontal) var clickReleaseTiltAxis: ClickReleaseTiltAxis
+    /// [tilt 스타일] 여닫이 열림 각도(도). 기본값 = `Tokens.Tilt.pressSwing`(45°). 슬라이더 범위는
+    /// `Tokens.Tilt.pressSwingMin`~`Max`(10°~90°). 방향(축)과 무관하게 이 각도로 열린다. 슬라이더라 debounce.
+    @Persisted("clickReleaseTiltAngle", default: Tokens.Tilt.pressSwing, debounce: 0.3) var clickReleaseTiltAngle: Double
     @Persisted("autoEnableOnRecording", default: false) var autoEnableOnRecording: Bool
     @Persisted("magnifierZoom", default: 2.0, debounce: 0.3) var magnifierZoom: Double
     @Persisted("magnifierSize", default: CGFloat(200), debounce: 0.3) var magnifierSize: CGFloat
@@ -489,6 +501,43 @@ final class CursorSettings: ObservableObject {
             case .squircle: return "둥근 사각형".loc
             case .rhombus:  return "둥근 마름모".loc
             case .hexagon:  return "둥근 육각형".loc
+            }
+        }
+    }
+
+    /// "버튼 뗄 때 표시"(clickEffectOnRelease) 모드에서 press-release를 커서 링으로 표현하는 방식.
+    /// **두 표현은 배타** — 한 press에 축소·확대와 좌우 틸트가 동시에 걸리지 않는다(하나만 택일).
+    /// `allCases` 순서 = 환경설정 Picker 세그먼트 순서.
+    enum ClickReleaseStyle: String, CaseIterable, Identifiable {
+        /// 누를 때 링이 수축해 유지 → 뗄 때 확장 pulse 후 복귀. 수축·확대 정도는 강도로 조절. (기본)
+        case scale
+        /// 누를 때 링이 `Tokens.Tilt.pressSwing` 각도로 기울어 열려 유지 → 뗄 때 닫히며 복귀. 방향(좌우 Y축 /
+        /// 상하 X축)은 `clickReleaseTiltAxis`, 각도는 `clickReleaseTiltAngle`로 조절.
+        case tilt
+
+        var id: String { rawValue }
+
+        /// UI 라벨. 코드 case명 `tilt`는 호환 유지, 표시는 "기울임"(방향은 별도 세그먼트로 고른다).
+        var label: String {
+            switch self {
+            case .scale: return "링 축소·확대".loc
+            case .tilt:  return "기울임".loc
+            }
+        }
+    }
+
+    /// [tilt 스타일] 여닫이 press의 회전 축(방향). horizontal=좌우(Y축 회전, 여닫이 문·기존 동작),
+    /// vertical=상하(X축 회전). `ringClickTiltY`/`ringClickTiltX` 채널로 각각 렌더된다.
+    /// `allCases` 순서 = 환경설정 세그먼트 순서.
+    enum ClickReleaseTiltAxis: String, CaseIterable, Identifiable {
+        case horizontal   // 좌우 — Y축 회전
+        case vertical     // 상하 — X축 회전
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .horizontal: return "좌우".loc
+            case .vertical:   return "상하".loc
             }
         }
     }

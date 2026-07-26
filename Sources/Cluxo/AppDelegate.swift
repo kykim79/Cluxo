@@ -356,6 +356,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] in
                 guard let self else { return }
                 self.monitor?.clickEffectOnRelease = self.settings.clickEffectOnRelease
+                // 모드 전환 중 눌린 채였다면 수축된 링이 남지 않게 복귀(누른 상태로 토글은 드물지만 안전망).
+                self.runtime.cancelRingPress()
             }
 
         // 레이저 포인터 활성 시 시스템 cursor 숨김 — 빨간 점만 보이게(자연스러운 레이저 느낌).
@@ -895,8 +897,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 let pos = self.runtime.cursorPosition
-                self.effects.addClickEffect(at: pos, isRight: false, isDouble: isDouble, animationSpeed: self.settings.animationSpeed.multiplier)
-                self.runtime.triggerClickPulse(isDouble: isDouble)
+                if self.settings.clickEffectOnRelease {
+                    // mouse-up 모드(제자리 클릭) — 파동 없이 커서 링 자체로 press→release를 잇는다.
+                    // 표현 방식(축소·확대 / 기울임)은 clickReleaseStyle로 배타 택일. 단·더블 동일.
+                    // scale 확장 정점은 강도(clickReleaseScaleIntensity)로 결정 — begin의 수축과 같은 강도.
+                    self.runtime.releaseRingPress(
+                        style: self.settings.clickReleaseStyle,
+                        scaleIntensity: self.settings.clickReleaseScaleIntensity
+                    )
+                } else {
+                    // 기본 모드(down 즉시) — 파동 + 클릭 pulse (무변경).
+                    self.effects.addClickEffect(at: pos, isRight: false, isDouble: isDouble, animationSpeed: self.settings.animationSpeed.multiplier)
+                    self.runtime.triggerClickPulse(isDouble: isDouble)
+                }
+            }
+            // 커서 링 press 변형 (mouse-up 클릭 효과 모드) — down에서 스타일별 변형(수축/좌우 열림)을
+            // 유지, 드래그/라디얼 소비 시 복귀.
+            monitor?.onLeftPressBegin = { [weak self] _ in
+                guard let self else { return }
+                // 누름도 사용자 활동 — 유지 중 idle이 링을 페이드시키지 않게 활동 등록.
+                self.registerCursorActivity()
+                self.runtime.beginRingPress(
+                    style: self.settings.clickReleaseStyle,
+                    scaleIntensity: self.settings.clickReleaseScaleIntensity,
+                    tiltAngle: self.settings.clickReleaseTiltAngle,
+                    tiltAxis: self.settings.clickReleaseTiltAxis
+                )
+            }
+            // 드래그(deadband 초과)·라디얼 소비 — 확장 pulse 없이 링을 조용히 원래 크기로 복귀.
+            monitor?.onLeftPressCancel = { [weak self] in
+                guard let self else { return }
+                self.runtime.cancelRingPress()
             }
             monitor?.onDrawingDrag = { [weak self] _ in
                 guard let self else { return }

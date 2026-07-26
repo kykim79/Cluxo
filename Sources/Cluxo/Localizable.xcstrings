@@ -1286,16 +1286,6 @@
         }
       }
     },
-    "클릭 파동을 버튼 누를 때가 아니라 뗄 때 표시합니다. 누른 채 드래그하면 효과를 내지 않아 순수 클릭만 강조됩니다.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows the click ripple when you release the button instead of when you press it. Dragging while held produces no effect, so only genuine clicks are highlighted."
-          }
-        }
-      }
-    },
     "드래그각도": {
       "localizations": {
         "en": {
@@ -3583,6 +3573,136 @@
           "stringUnit": {
             "state": "translated",
             "value": "Drawing Color"
+          }
+        }
+      }
+    },
+    "기울임": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilt"
+          }
+        }
+      }
+    },
+    "좌우": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Horizontal"
+          }
+        }
+      }
+    },
+    "상하": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vertical"
+          }
+        }
+      }
+    },
+    "강도": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strength"
+          }
+        }
+      }
+    },
+    "방향": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direction"
+          }
+        }
+      }
+    },
+    "각도": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angle"
+          }
+        }
+      }
+    },
+    "링 축소·확대는 누를 때 링이 수축했다 뗄 때 확장하며 튕겨 나옵니다. 기울임은 누를 때 링이 문처럼 기울어 열리고 뗄 때 닫힙니다. 둘 중 하나만 적용됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contract & Expand shrinks the ring as you press, then springs it back out as you release. Tilt tips the ring open like a door as you press, and closes it as you release. Only one applies."
+          }
+        }
+      }
+    },
+    "약하면 살짝 눌렸다 놓이고, 강하면 깊이 수축했다 크게 튀어나옵니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low presses in gently and eases back; high contracts deeply and springs out strongly."
+          }
+        }
+      }
+    },
+    "좌우는 문처럼 세로축으로, 상하는 가로축으로 기웁니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Horizontal tips around the vertical axis like a door; Vertical tips around the horizontal axis."
+          }
+        }
+      }
+    },
+    "클수록 더 많이 기울어 열립니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The higher the value, the wider it tips open."
+          }
+        }
+      }
+    },
+    "표현 방식": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Style"
+          }
+        }
+      }
+    },
+    "링 축소·확대": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contract & Expand"
+          }
+        }
+      }
+    },
+    "누를 때 커서 링이 반응하고 뗄 때 원래대로 돌아옵니다. 누른 채 드래그하면 효과를 내지 않아 순수 클릭만 강조됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cursor ring responds as you press and returns when you release. Dragging while held produces no effect, so only in-place clicks are emphasized."
           }
         }
       }

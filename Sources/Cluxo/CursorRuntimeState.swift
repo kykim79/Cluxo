@@ -34,7 +34,10 @@ final class CursorRuntimeState: ObservableObject {
 
     // MARK: - Motion Semantics
     @Published var ringClickScale: CGFloat = 1.0
-    @Published var ringClickTilt: Double = 0
+    // 아래 두 채널은 "버튼 뗄 때" tilt 스타일 press 전용 — 누르는 동안 **유지**된다(클릭 scale pulse와 다른 lifecycle).
+    // 방향 설정(clickReleaseTiltAxis)에 따라 한쪽만 활성(접미사 X/Y가 방향).
+    @Published var ringClickTiltX: Double = 0       // 상하(X축) 여닫이 press — clickReleaseTiltAxis == .vertical
+    @Published var ringClickTiltY: Double = 0       // 좌우(Y축) 여닫이 press — clickReleaseTiltAxis == .horizontal
     @Published var isDragging: Bool = false
     @Published var dragAngle: Double = 0
     @Published var dragVelocity: CGFloat = 0   // pt/s, EMA smoothed (#14 Speed Glow)
@@ -143,18 +146,143 @@ final class CursorRuntimeState: ObservableObject {
     // MARK: - Click Pulse
 
     func triggerClickPulse(isDouble: Bool = false) {
+        // 클릭 시 링이 살짝 수축했다 복귀하는 scale pulse만 낸다 — 위아래 틸트는 없다(2026-07-26 제거).
         let scaleTarget: CGFloat = isDouble ? 0.6 : 0.75
-        let tiltTarget: Double = isDouble ? Tokens.Tilt.doubleClick : Tokens.Tilt.click
         withAnimation(.spring(response: 0.1, dampingFraction: 0.4)) {
             ringClickScale = scaleTarget
-            ringClickTilt = tiltTarget
         }
         Task {
             try? await Task.sleep(for: .milliseconds(isDouble ? 160 : 130))
             withAnimation(.spring(response: 0.5, dampingFraction: 0.45)) {
                 ringClickScale = 1.0
-                ringClickTilt = 0
             }
+        }
+    }
+
+    // MARK: - Click Press (mouse-up 클릭 효과 모드 — 커서 링 수축→확장 / 좌우 여닫이)
+    //
+    // "버튼 뗄 때 표시"(clickEffectOnRelease) 모드에서 press를 **커서 링 자체**로 표현한다.
+    // 표현은 `clickReleaseStyle`로 **배타 택일**: 링 축소·확대(scale) 또는 좌우 여닫이 틸트(tilt).
+    // triggerClickPulse는 일시적 수축→복귀지만, press는 **누르는 동안 변형을 유지**해야 하므로
+    // 복귀 Task를 걸지 않고 목표값에 세팅해 둔다 — release/drag가 명시적으로 복귀시킨다.
+    // idle은 이 두 채널(ringClickScale/ringClickTiltY)을 건드리지 않으므로(글로우/가시성만 변경),
+    // 유지 중 변형이 흔들리지 않는다.
+    private var isRingPressed = false
+
+    /// scale 스타일 강도(0~1) → (수축 배율, 확대 정점 배율). 하나의 강도가 두 배율을 **함께 비례 조정**한다:
+    /// 강도가 클수록 깊게 수축·크게 확장. 매핑은 **강도 0.5를 고정 앵커로 하는 piecewise 선형**이다 —
+    /// 범위(`Tokens.ClickPress`의 Min/Anchor/Max 3점)를 넓혀도 강도 0.5가 항상 legacy(0.85 / 1.12)에
+    /// 정확히 고정되도록 [0,0.5]·[0.5,1] 두 구간을 각각 보간한다. 강도는 clamp.
+    /// - 강도 0.5 → (Anchor, Anchor) = legacy(0.85 / 1.12), 불변 앵커.
+    /// - 강도 1.0 → (pressScaleMin=0.60 더 깊은 수축, releaseScaleMax=1.30 더 큰 확대).
+    /// - 강도 0.0 → (pressScaleMax=0.95 얕은 수축, releaseScaleMin=1.06 약한 확대).
+    /// 순수 함수라 unit test한다(앵커 정확 일치·강/약 끝·단조성·clamp).
+    nonisolated static func scaleTargets(intensity: Double) -> (press: CGFloat, release: CGFloat) {
+        let t = min(1, max(0, intensity))
+        // [0,0.5]는 f=t/0.5, [0.5,1]은 f=(t-0.5)/0.5로 각 구간을 0~1로 정규화해 앵커를 seam으로 잇는다.
+        func piecewise(low: CGFloat, anchor: CGFloat, high: CGFloat) -> CGFloat {
+            if t <= 0.5 {
+                return low + (anchor - low) * CGFloat(t / 0.5)          // 약 끝 → 앵커
+            } else {
+                return anchor + (high - anchor) * CGFloat((t - 0.5) / 0.5) // 앵커 → 강 끝
+            }
+        }
+        // press: 강도 0(약)=Max(얕음) → 0.5=Anchor(0.85) → 1(강)=Min(깊음). 강도↑ 이면 배율↓.
+        let press = piecewise(low: Tokens.ClickPress.pressScaleMax,
+                              anchor: Tokens.ClickPress.pressScaleAnchor,
+                              high: Tokens.ClickPress.pressScaleMin)
+        // release: 강도 0(약)=Min → 0.5=Anchor(1.12) → 1(강)=Max(큼). 강도↑ 이면 배율↑.
+        let release = piecewise(low: Tokens.ClickPress.releaseScaleMin,
+                                anchor: Tokens.ClickPress.releaseScaleAnchor,
+                                high: Tokens.ClickPress.releaseScaleMax)
+        return (press, release)
+    }
+
+    /// press "유지 상태"의 세 채널(scale, 상하 tiltX, 좌우 tiltY) 목표값.
+    /// **scale과 tilt는 배타** — 정확히 한 채널만 rest에서 벗어난다(rest: scale=1.0, tilt=0°). tilt일 때
+    /// 방향(축)이 tiltX(상하)/tiltY(좌우) 중 어디에 각도를 넣을지 가른다(둘 중 하나는 항상 0). 순수 함수라 test.
+    /// - scaleIntensity: scale 스타일 수축 배율 계산용(0~1).
+    /// - tiltAngle: tilt 스타일 열림 각도(도).
+    /// - tiltAxis: tilt 방향(horizontal=좌우 Y / vertical=상하 X).
+    nonisolated static func pressHoldTargets(
+        style: CursorSettings.ClickReleaseStyle,
+        scaleIntensity: Double,
+        tiltAngle: Double,
+        tiltAxis: CursorSettings.ClickReleaseTiltAxis
+    ) -> (scale: CGFloat, tiltX: Double, tiltY: Double) {
+        switch style {
+        case .scale:
+            return (scaleTargets(intensity: scaleIntensity).press, 0, 0)
+        case .tilt:
+            switch tiltAxis {
+            case .horizontal: return (1.0, 0, tiltAngle)   // 좌우 = Y축
+            case .vertical:   return (1.0, tiltAngle, 0)   // 상하 = X축
+            }
+        }
+    }
+
+    /// 누를 때(down) — 스타일·설정에 맞는 유지 변형을 걸어 **유지**한다. 세 채널을 모두 목표값으로 세팅하므로
+    /// (활성 채널만 rest에서 벗어남) 이전에 다른 스타일/방향으로 눌렸던 잔여 변형도 함께 정리된다.
+    func beginRingPress(
+        style: CursorSettings.ClickReleaseStyle,
+        scaleIntensity: Double,
+        tiltAngle: Double,
+        tiltAxis: CursorSettings.ClickReleaseTiltAxis
+    ) {
+        isRingPressed = true
+        let target = Self.pressHoldTargets(
+            style: style, scaleIntensity: scaleIntensity, tiltAngle: tiltAngle, tiltAxis: tiltAxis
+        )
+        // spring.drag(0.25) — 물리 적응. snap(0.1)은 너무 빨라 수축/열림 동작이 안 보인다.
+        withAnimation(Tokens.Motion.drag) {
+            ringClickScale = target.scale
+            ringClickTiltX = target.tiltX
+            ringClickTiltY = target.tiltY
+        }
+    }
+
+    /// 뗄 때(up, 제자리 클릭) — 스타일에 맞게 마무리한다.
+    /// - scale: 수축 상태에서 확장 pulse(튕겨 나오듯) 후 1.0 복귀 (드래그 snap-back과 같은 패턴).
+    ///   확장 정점은 강도(scaleIntensity)로 결정 — 수축과 같은 강도라 깊게 눌린 만큼 크게 튀어나온다.
+    /// - tilt : 열려 있던 문이 0°로 **닫히며** 복귀 (press-release 대칭 — 확장 pulse 없음). 축 무관 두 채널 정리.
+    func releaseRingPress(
+        style: CursorSettings.ClickReleaseStyle,
+        scaleIntensity: Double
+    ) {
+        isRingPressed = false
+        switch style {
+        case .scale:
+            let release = Self.scaleTargets(intensity: scaleIntensity).release
+            withAnimation(Tokens.Motion.bounce) {   // 확장 overshoot
+                ringClickScale = release
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(110))
+                withAnimation(Tokens.Motion.returnTo) {   // 원래 크기로 복귀
+                    self?.ringClickScale = 1.0
+                }
+            }
+        case .tilt:
+            // 닫힘 — 열림과 **대칭**으로 복귀. 열림과 같은 spring.drag(0.25/0.7)라 문이 반대로
+            // 튕겨 열리는 역-overshoot 없이 깔끔히 닫힌다(scale의 확장 pulse와 성격이 다름 — 대칭 여닫이).
+            // 방향을 몰라도 되게 두 축 모두 0으로(활성 아니던 축은 이미 0이라 no-op).
+            withAnimation(Tokens.Motion.drag) {
+                ringClickTiltX = 0
+                ringClickTiltY = 0
+            }
+        }
+    }
+
+    /// 드래그(deadband 초과) 또는 라디얼 소비 — 확장·스윙 없이 **조용히** rest로 복귀.
+    /// 스타일 무관 보편 정리라 세 채널을 모두 rest로(각각 no-op이면 그대로). 눌린 상태가 아니면
+    /// no-op이라 mouse-down 즉시 모드·중복 호출에도 안전.
+    func cancelRingPress() {
+        guard isRingPressed else { return }
+        isRingPressed = false
+        withAnimation(Tokens.Motion.easeMedium) {   // 상태 전이(조용한 페이드)
+            ringClickScale = 1.0
+            ringClickTiltX = 0
+            ringClickTiltY = 0
         }
     }
 }

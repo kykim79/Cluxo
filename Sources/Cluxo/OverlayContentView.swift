@@ -103,6 +103,9 @@ struct OverlayContentView: View {
                     .zIndex(radialPreviewZ)   // 라디얼 중 좌표 라이브 프리뷰 (📐 sector에서 토글)
             }
 
+            // mouse-up 클릭 효과 모드의 press 표현은 **커서 링 자체**가 담당한다(CursorRingView가
+            // runtime.ringClickScale을 반영 — 누를 때 수축 유지, 뗄 때 확장 pulse). 별도 후광 뷰 없음.
+
             // 클릭 파동
             ForEach(effects.clickEffects, id: \.id) { effect in
                 if screenFrame.contains(effect.position) {
@@ -605,7 +608,8 @@ struct RingAppearance {
 /// 링의 동적 모션 (runtime에서 파생). 클릭/드래그/glow 등 매 frame 변하는 값.
 struct RingMotion {
     let clickScale: CGFloat
-    let clickTilt: Double
+    let clickTiltX: Double      // 상하(X축) — 여닫이 press, 방향=상하 (유지)
+    let clickTiltY: Double      // 좌우(Y축) — 여닫이 press, 방향=좌우 (유지)
     let isDragging: Bool
     let dragAngle: Double
     let dragVelocity: CGFloat  // pt/s, #14 Speed Glow용
@@ -614,7 +618,8 @@ struct RingMotion {
     @MainActor
     init(runtime: CursorRuntimeState) {
         self.clickScale = runtime.ringClickScale
-        self.clickTilt = runtime.ringClickTilt
+        self.clickTiltX = runtime.ringClickTiltX
+        self.clickTiltY = runtime.ringClickTiltY
         self.isDragging = runtime.isDragging
         self.dragAngle = runtime.dragAngle
         self.dragVelocity = runtime.dragVelocity
@@ -645,10 +650,11 @@ struct CursorRingView: View {
 
     private var innerSize: CGFloat { appearance.size * 0.76 }
 
-    /// 링에 적용할 최종 3D 기울기 — 설정(원근 왜곡)과 클릭 순간 틸트의 합.
-    /// 순수 함수로 분리해 unit test한다 (body는 이 함수를 호출만 한다).
-    static func totalTilt(isPerspectiveWarping: Bool, clickTilt: Double) -> Double {
-        (isPerspectiveWarping ? Tokens.Tilt.warp : 0) + clickTilt
+    /// 링에 적용할 X축 3D 기울기 — 설정(원근 왜곡)만 반영한다.
+    /// (클릭 순간 위아래 틸트는 2026-07-26 제거. 상하 press 틸트 `ringClickTiltX`는 별개 채널/모디파이어라
+    /// 여기에 합산하지 않는다.) 순수 함수로 분리해 unit test한다 (body는 이 함수를 호출만 한다).
+    static func totalTilt(isPerspectiveWarping: Bool) -> Double {
+        isPerspectiveWarping ? Tokens.Tilt.warp : 0
     }
 
     @ViewBuilder
@@ -688,8 +694,7 @@ struct CursorRingView: View {
         let g = CGFloat(glowM)
         let glowBase = appearance.borderWeight.lineWidth * 0.8 + 4
         let totalTilt = Self.totalTilt(
-            isPerspectiveWarping: appearance.isPerspectiveWarping,
-            clickTilt: motion.clickTilt
+            isPerspectiveWarping: appearance.isPerspectiveWarping
         )
         let glowEnabled = appearance.isGlowEnabled
         ZStack {
@@ -713,15 +718,21 @@ struct CursorRingView: View {
         .rotationEffect(motion.isDragging ? Angle(radians: motion.dragAngle) : .zero)
         .scaleEffect(motion.clickScale)
         .scaleEffect(motion.isDragging ? 1.0 : breathingScale)
-        // 틸트(원근 왜곡/클릭)가 실제로 있을 때만 rotation3DEffect 적용 — 고스트 잔상 완화책.
+        // 위아래(X축) 틸트 — 원근 왜곡(warp)만. 실제로 있을 때만 rotation3DEffect 적용(고스트 잔상 완화책).
         // 배경·가설·미해결 사항은 RingTilt 정의부와 DESIGN.md "Tilt" 참고.
-        .modifier(RingTilt(degrees: totalTilt))
+        .modifier(RingTilt(degrees: totalTilt, axis: (x: 1, y: 0, z: 0)))
+        // 상하(X축) 여닫이 press 틸트 — "버튼 뗄 때" tilt 스타일 + 방향=상하. warp와 같은 X축이지만
+        // press 전용 별개 채널/모디파이어다(withAnimation 구동).
+        // 같은 X축 두 모디파이어는 각도가 합성된다(원근 왜곡 ON일 때 warp+press). rest(0°)면 epsilon 게이팅으로 미적용.
+        .modifier(RingTilt(degrees: motion.clickTiltX, axis: (x: 1, y: 0, z: 0)))
+        // 좌우(Y축) 여닫이 press 틸트 — tilt 스타일 + 방향=좌우(여닫이 문). X축과 별개 채널/모디파이어라 공존.
+        // withAnimation(runtime)이 구동하므로 별도 .animation(value:) 불필요(scale press와 동일 패턴).
+        .modifier(RingTilt(degrees: motion.clickTiltY, axis: (x: 0, y: 1, z: 0)))
         .animation(.spring(response: 0.28, dampingFraction: 0.65), value: motion.isDragging)
         .animation(.spring(response: 0.2, dampingFraction: 0.7), value: motion.dragAngle)
         .animation(.easeInOut(duration: 0.2), value: motion.dragVelocity)  // #14 speed glow 반응성
         .animation(.easeInOut(duration: 0.7), value: motion.glowMultiplier)
         .animation(.spring(response: 0.6, dampingFraction: 0.75), value: appearance.isPerspectiveWarping)
-        .animation(.spring(response: 0.45, dampingFraction: 0.5), value: motion.clickTilt)
         .animation(.easeInOut(duration: 0.3), value: appearance.hasInnerRing)
         .animation(.none, value: position)
         .position(position)
@@ -759,6 +770,11 @@ struct CursorRingView: View {
 ///    → `isTiltActive`가 epsilon으로 잘라낸다.
 struct RingTilt: ViewModifier, Animatable {
     var degrees: Double
+    /// 회전 축. 위아래(원근 왜곡·클릭)는 X축 `(1,0,0)`, 좌우 여닫이(release press)는 Y축 `(0,1,0)`.
+    /// 두 축은 **별개 모디파이어**로 각각 epsilon 게이팅된다 — 둘 다 rest면 rotation3DEffect가
+    /// 하나도 안 걸려 고스트 완화가 유지되고, 한 축만 활성이면 그 축만 3D 승격된다. (axis는 애니메이션
+    /// 대상이 아니라 animatableData에 넣지 않는다.)
+    var axis: (x: CGFloat, y: CGFloat, z: CGFloat)
 
     var animatableData: Double {
         get { degrees }
@@ -779,7 +795,7 @@ struct RingTilt: ViewModifier, Animatable {
         if Self.isTiltActive(degrees) {
             content.rotation3DEffect(
                 .degrees(degrees),
-                axis: (x: 1, y: 0, z: 0),
+                axis: axis,
                 perspective: Tokens.Tilt.perspective
             )
         } else {
@@ -856,6 +872,8 @@ struct LeftClickRippleView: View {
     let isDouble: Bool
     let ringShape: CursorSettings.RingShape
     let speed: Double
+    // 파동 시작 배율 0.4 — 이 뷰 고유값(다른 파동 뷰들처럼 미토큰화 리터럴). mouse-up 모드는 이제 파동이
+    // 아니라 커서 링으로 press를 표현하므로, 예전 ClickPress.holdScale 단일 출처 결합은 해제됐다.
     @State private var scale: CGFloat = 0.4
     @State private var opacity: Double = 0.9
 
@@ -991,7 +1009,7 @@ struct ScrollIndicatorView: View {
             .foregroundColor(.white)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Capsule().fill(Color.black.opacity(0.6)))
+            .background(Capsule().fill(Tokens.Surface.panel))
             .opacity(opacity)
             .offset(offset)
             .position(position)
@@ -1068,7 +1086,7 @@ struct DragAngleLabel: View {
             .foregroundColor(.white)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
-            .background(Capsule().fill(Color.black.opacity(0.72)))
+            .background(Capsule().fill(Tokens.Surface.panel))
             .offset(x: 36, y: -28)
             .position(position)
             .allowsHitTesting(false)

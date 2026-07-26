@@ -16,6 +16,11 @@ class MouseEventMonitor {
     /// true면 down에서 press를 기록해두고 up에서 드래그(=deadband 초과 이동)가 아닐 때만 발화한다.
     /// main에서 갱신 (한 워드 Bool read), 단일 Bool라 race tolerated.
     nonisolated(unsafe) var clickEffectOnRelease: Bool = false
+    /// mouse-up 클릭 효과 모드 — 누름 시작(down) 알림. 눌림 인디케이터 표시용.
+    /// down에서 발화(그리기/라디얼 미활성일 때만), up의 파동 또는 드래그 취소로 종료된다.
+    var onLeftPressBegin: ((CGPoint) -> Void)?      // press 시작 위치 (Quartz 좌표)
+    /// press가 파동 없이 끝날 때 — deadband 초과 드래그(취소) 또는 라디얼이 클릭을 소비. 인디케이터 정리용.
+    var onLeftPressCancel: (() -> Void)?
     var onRightClick: ((CGPoint) -> Void)?
     var onMiddleClick: ((CGPoint) -> Void)?       // 휠 클릭 (button 2)
     var onShake: ((CGPoint) -> Void)?
@@ -79,6 +84,27 @@ class MouseEventMonitor {
         let dx = release.x - press.x
         let dy = release.y - press.y
         return (dx * dx + dy * dy) <= (deadband * deadband)
+    }
+
+    /// mouse-up 클릭 효과 모드에서 버튼을 뗀(up) 순간의 처리 결과.
+    enum LeftPressOutcome: Equatable {
+        case ripple   // 제자리 클릭 — 파동으로 이어받는다(onLeftClick)
+        case cancel   // 파동 없이 인디케이터만 정리(드래그 또는 라디얼 소비)
+        case none     // 처리할 press 없음(즉시 모드 등)
+    }
+
+    /// 뗄 때(up) press 상태로 결과를 판정하는 순수 함수 — 이벤트탭 분기의 상태 머신을 테스트 가능하게 뽑음.
+    /// - pending: down에서 press를 기록했는가.
+    /// - stationary: press↔up 이동이 deadband 이하인가(제자리 = `isStationaryClick` 결과).
+    /// - radialActive: 라디얼 메뉴가 좌클릭을 소비 중인가(long-press로 열렸을 수 있음).
+    ///
+    /// 규칙: press가 없으면 none. 라디얼이 소비 중이면 메뉴가 클릭을 가져가므로 효과 없이 cancel.
+    /// 그 외 제자리면 ripple(제자리 클릭 발화 — mouse-up 모드에선 커서 링 확장 pulse로 표현),
+    /// 이동(드래그)이면 cancel — 순수 클릭만 강조하고 드래그는 생략. (case명 .ripple은 트리거 식별자로 유지.)
+    static func pressUpOutcome(pending: Bool, stationary: Bool, radialActive: Bool) -> LeftPressOutcome {
+        guard pending else { return .none }
+        if radialActive { return .cancel }
+        return stationary ? .ripple : .cancel
     }
 
 
@@ -147,6 +173,14 @@ class MouseEventMonitor {
                     }
                     m.processMove(loc)
                     DispatchQueue.main.async { m.onMouseMove?(loc) }
+                    // mouse-up 클릭 효과 모드 — press 중 deadband 초과 이동이면 드래그로 보고 링 수축을 취소(복귀).
+                    // 파동/확장 pulse는 내지 않는다(제자리 클릭만 강조). up의 판정과 같은 임계값(Interaction.dragDeadband)을 쓴다.
+                    if m.leftPressPending
+                        && !MouseEventMonitor.isStationaryClick(from: m.leftPressStart, to: loc,
+                                                                deadband: Tokens.Interaction.dragDeadband) {
+                        m.leftPressPending = false
+                        DispatchQueue.main.async { m.onLeftPressCancel?() }
+                    }
                     // Long-press deadband 초과 이동 → 드래그로 간주, timer cancel (라디얼 트리거 안 함)
                     if let work = m.longPressWorkItem {
                         let dx = loc.x - m.longPressStartPos.x
@@ -202,6 +236,8 @@ class MouseEventMonitor {
                         m.leftPressPending = true
                         m.leftPressStart = loc
                         m.leftPressWasDouble = isDouble
+                        // 커서 링 수축 시작 — 뗄 때 제자리면 확장 pulse, 드래그면 조용히 복귀.
+                        DispatchQueue.main.async { m.onLeftPressBegin?(loc) }
                     } else {
                         DispatchQueue.main.async { m.onLeftClick?(loc, isDouble) }
                     }
@@ -239,11 +275,20 @@ class MouseEventMonitor {
                     // double 여부는 down에서 기록한 값을 그대로 쓴다(up 이벤트의 clickState는 신뢰 애매).
                     if m.leftPressPending {
                         m.leftPressPending = false
-                        if !m.shouldConsumeLeftClick
-                            && MouseEventMonitor.isStationaryClick(from: m.leftPressStart, to: loc,
-                                                                   deadband: Tokens.Interaction.dragDeadband) {
+                        let stationary = MouseEventMonitor.isStationaryClick(
+                            from: m.leftPressStart, to: loc, deadband: Tokens.Interaction.dragDeadband)
+                        switch MouseEventMonitor.pressUpOutcome(pending: true, stationary: stationary,
+                                                               radialActive: m.shouldConsumeLeftClick) {
+                        case .ripple:
+                            // 제자리 클릭 — onLeftClick 핸들러가 커서 링 확장 pulse로 이어받는다(mouse-up 모드).
+                            // (enum case명 .ripple은 순수함수·테스트 호환을 위해 유지 — 실제 매체는 커서 링.)
                             let wasDouble = m.leftPressWasDouble
                             DispatchQueue.main.async { m.onLeftClick?(loc, wasDouble) }
+                        case .cancel:
+                            // 드래그였거나 라디얼이 클릭을 소비 — 확장 pulse 없이 링 수축만 복귀.
+                            DispatchQueue.main.async { m.onLeftPressCancel?() }
+                        case .none:
+                            break
                         }
                     }
                     // Long-press timer 살아있으면 cancel — 사용자가 threshold 전에 손 뗌 = 짧은 클릭
