@@ -153,7 +153,7 @@ class MouseEventMonitor {
             options: .defaultTap,  // 평소 consume 안 함. radial menu 활성 중 leftMouseDown만 소비.
             eventsOfInterest: mask,
             callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
-                guard let refcon else { return Unmanaged.passRetained(event) }
+                guard let refcon else { return Unmanaged.passUnretained(event) }
                 let m = Unmanaged<MouseEventMonitor>.fromOpaque(refcon).takeUnretainedValue()
 
                 let loc = event.location
@@ -161,7 +161,7 @@ class MouseEventMonitor {
                 case .tapDisabledByTimeout, .tapDisabledByUserInput:
                     // 시스템이 메인 스레드 과부하로 tap을 비활성화하면 즉시 재활성화
                     if let tap = m.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
-                    return Unmanaged.passRetained(event)
+                    return Unmanaged.passUnretained(event)
 
                 case .mouseMoved:
                     m.processMove(loc)
@@ -400,7 +400,7 @@ class MouseEventMonitor {
                 default:
                     break
                 }
-                return Unmanaged.passRetained(event)
+                return Unmanaged.passUnretained(event)
             },
             userInfo: selfPtr
         )
